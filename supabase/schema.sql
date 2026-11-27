@@ -101,6 +101,22 @@ create policy config_admin   on public.config      for all    to authenticated u
 create policy orders_admin   on public.orders      for all    to authenticated using (true) with check (true);
 create policy lines_admin    on public.order_lines for all    to authenticated using (true) with check (true);
 
+-- ───────────────────────── 테이블 권한 ─────────────────────────
+-- 프로젝트의 "Grant API access to new tables automatically" 를 꺼 둔 채로도
+-- 동작하도록 필요한 권한만 직접 줍니다. 실제 접근 제한은 위의 RLS가 합니다.
+
+grant usage on schema public to anon, authenticated;
+
+grant select on public.products, public.variants, public.config to anon, authenticated;
+
+grant insert, update, delete on public.products, public.variants to authenticated;
+grant update on public.config to authenticated;
+grant select, insert, update, delete on public.orders, public.order_lines to authenticated;
+grant usage, select on sequence public.order_lines_id_seq to authenticated;
+
+-- 손님(anon)에게는 orders / order_lines 권한을 주지 않습니다.
+-- 주문 넣기와 조회는 아래 두 함수로만 할 수 있습니다.
+
 -- ───────────────────────── 주문 넣기 ─────────────────────────
 -- 재고를 원자적으로 차감합니다. 두 사람이 마지막 한 장을 동시에 주문해도
 -- 한 명만 성공하고 재고는 음수로 내려가지 않습니다.
@@ -246,6 +262,7 @@ begin
   return jsonb_build_object(
     'id', v_o.id,
     'name', v_o.name,
+    'payer', v_o.payer,
     'addr', v_o.addr,
     'sub', v_o.sub,
     'ship', v_o.ship,

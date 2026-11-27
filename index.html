@@ -263,6 +263,7 @@ td input[data-price]{width:100%!important}
 }
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="sh" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".2"/></linearGradient></defs></svg>
@@ -293,7 +294,7 @@ td input[data-price]{width:100%!important}
   <div class="wrap rack">
     <div class="rail"></div>
     <div class="grid" id="grid"></div>
-    <p class="note" style="margin-top:16px">예시 상품·주문·계좌로 채운 시제품입니다. 데이터는 지금 보는 브라우저에만 저장돼요.</p>
+    <p class="note" style="margin-top:16px" id="dbNote">재고를 불러오는 중이에요…</p>
   </div>
 </section>
 
@@ -313,10 +314,11 @@ td input[data-price]{width:100%!important}
   <h1>관리자</h1>
   <div id="gate" class="panel">
     <form id="gateForm" class="form2">
-      <label class="fld"><span>관리자 PIN (시제품: 0000)</span><input id="pin" type="password" inputmode="numeric" autocomplete="off"></label>
+      <label class="fld"><span>관리자 이메일</span><input id="aEmail" type="email" autocomplete="username" placeholder="you@example.com"></label>
+      <label class="fld"><span>비밀번호</span><input id="aPw" type="password" autocomplete="current-password"></label>
       <div class="fld"><button class="cta" type="submit">들어가기</button></div>
     </form>
-    <p class="note">실제 사이트에서는 PIN 대신 관리자 로그인으로 바꿔야 합니다.</p>
+    <p class="note">주문서에는 손님의 이름·연락처·주소가 들어 있어요. 공용 PC에서는 보신 뒤 꼭 로그아웃해 주세요.</p>
   </div>
   <div id="admin" hidden>
     <div class="kpis" id="kpis"></div>
@@ -358,7 +360,7 @@ td input[data-price]{width:100%!important}
         <label class="fld"><span>입금기한(시간)</span><input id="cHours" type="number" min="1"></label>
         <label class="fld"><span>입금 계좌</span><input id="cBank"></label>
       </div>
-      <button class="ghost" id="reset" type="button">예시 데이터로 초기화</button>
+      <button class="ghost" id="logout" type="button">로그아웃</button>
     </div>
   </div>
 </div></section>
@@ -416,34 +418,94 @@ const SH={top:'M30 22L42 15Q50 22 58 15L70 22L85 36L75 45L68 39V86H32V39L25 45L1
 const DET={top:'<path d="M42 15Q50 26 58 15"/>',knit:'<path d="M31 80H69M31 83H69M24 76L13 74M76 76L87 74"/>',outer:'<path d="M50 30V92M42 11L45 36M58 11L55 36"/><circle cx="54" cy="52" r="1.6"/><circle cx="54" cy="66" r="1.6"/>',pants:'<path d="M29 18H71M50 18V38"/>',skirt:'<path d="M34 24H66M42 24L36 85M50 24V87M58 24L64 85"/>',dress:'<path d="M42 38H58"/>'};
 const garment=(k,c)=>`<svg viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="96" rx="30" ry="3.5" fill="#000" opacity=".12"/><path d="${SH[k]||SH.top}" fill="${esc(c)}"/><path d="${SH[k]||SH.top}" fill="url(#sh)"/><g fill="none" stroke="#000" stroke-opacity=".25" stroke-width="1.2">${DET[k]||''}<path d="${SH[k]||SH.top}"/></g></svg>`;
 
-function seed(){
-  const now=Date.now();
-  const P=[
-    ['p1',1,'크롭 라운드 반팔티',19000,'top','#f1ede4','아이보리',{S:4,M:6,L:2}],
-    ['p2',2,'울 블렌드 브이넥 니트',39000,'knit','#c9a27a','카멜',{FREE:6}],
-    ['p3',3,'핀턱 와이드 슬랙스',34000,'pants','#3b3f4a','차콜',{S:3,M:0,L:5}],
-    ['p4',4,'하프 울 코트',89000,'outer','#7d5a44','브라운',{FREE:2}],
-    ['p5',5,'플리츠 롱스커트',32000,'skirt','#2f5a44','딥그린',{FREE:4}],
-    ['p6',6,'셔링 플라워 원피스',46000,'dress','#d96b7b','로즈',{S:1,M:3}],
-    ['p7',7,'오버핏 스트라이프 티',22000,'top','#9db4d8','스카이',{FREE:0}],
-    ['p8',8,'케이블 가디건',42000,'knit','#e6d6c0','오트밀',{S:2,M:4,L:3}]
-  ].map(([id,no,name,price,kind,color,cname,sizes])=>({id,no,name,price,kind,color,cname,sizes,on:true}));
-  const cfg={ship:4000,free:100000,hours:24,bank:'국민은행 000000-00-000000 · 예금주 옷짝꿍'};
-  const mk=(n,name,phone,addr,lines,status,ago,track)=>{const sub=lines.reduce((a,l)=>a+l.price*l.qty,0),ship=sub>=cfg.free?0:cfg.ship,ts=now-ago*H;return{id:'OJ'+ymd(ts)+'-'+String(n).padStart(3,'0'),name,phone,addr,payer:name,memo:'',lines,sub,ship,total:sub+ship,status,ts,due:ts+cfg.hours*H,track:track||''}};
-  const L=(p,size,qty)=>{const x=P.find(o=>o.id===p);return{pid:p,no:x.no,name:x.name,size,qty,price:x.price}};
-  return{products:P,cfg,cart:[],orders:[
-    mk(1,'김민지','01012345678','경기 의정부시 민락로 12, 101동 1001호',[L('p2','FREE',1),L('p5','FREE',1)],'배송준비',30),
-    mk(2,'박서연','01098765432','서울 노원구 동일로 200, 3층',[L('p1','M',2)],'입금대기',29),
-    mk(3,'이하은','01055551234','경기 양주시 옥정로 5, 702호',[L('p6','M',1),L('p8','S',1)],'입금대기',2),
-    mk(4,'정유나','01022223333','경기 남양주시 다산순환로 7',[L('p4','FREE',1)],'발송완료',50,'5123-4567-8901')
-  ]};
-}
-let S=null;
-try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-if(!S||!Array.isArray(S.products))S=seed();
-if(S.cfgRev!==2){S.cfg.ship=4000;S.cfg.free=100000;S.cfgRev=2}
+/* ───── 공용 데이터베이스 (Supabase) ─────
+   상품·재고·주문은 모두 여기에 있습니다. 장바구니만 각자 브라우저에 둡니다.
+   아래 키는 공개용이라 코드에 들어 있어도 됩니다. 실제 접근 제한은
+   데이터베이스 쪽 보안 규칙(RLS)이 하고, supabase/schema.sql 에 적혀 있습니다. */
+const SB_URL='https://hawsscvsnvovjwubznpl.supabase.co';
+const SB_KEY='sb_publishable_bS4Madd_OqpuwDjHOHtlRA_6fn9qFi-';
+const PHOTOS='product-photos';
+const db=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,storageKey:'ojj-auth'}});
+
+let S={products:[],cfg:{ship:4000,free:100000,hours:24,bank:''},cart:[],orders:[]};
+
 const canStore=(()=>{try{localStorage.setItem('ojj-t','1');localStorage.removeItem('ojj-t');return true}catch(e){return false}})();
-const save=()=>{if(!canStore)return true;try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){return false}};
+try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Array.isArray(c.cart))S.cart=c.cart}catch(e){}
+
+/* save()는 장바구니를 저장하고, 관리자가 켜져 있을 때만 상품·설정을 DB로 밀어 올립니다.
+   재고(variants)는 여기서 건드리지 않습니다 — 손님 주문으로 시시각각 바뀌는 값이라
+   화면에 있던 옛 숫자를 되돌려 쓰는 일이 없어야 하기 때문입니다. 재고는 setStock()으로만 씁니다. */
+let pushT;
+const save=()=>{
+  if(canStore){try{localStorage.setItem(KEY,JSON.stringify({cart:S.cart}))}catch(e){}}
+  if(admin){clearTimeout(pushT);pushT=setTimeout(pushAdmin,400)}
+  return true;
+};
+async function pushAdmin(){
+  if(!admin||!S.products.length)return;
+  const rows=S.products.map(p=>({id:p.id,no:p.no,name:p.name,price:p.price,kind:p.kind,
+    color:p.color,cname:p.cname,imgs:p.imgs||[],on_sale:!!p.on}));
+  const a=await db.from('products').upsert(rows);
+  const b=await db.from('config').update({ship:S.cfg.ship,free:S.cfg.free,hours:S.cfg.hours,bank:S.cfg.bank}).eq('id',true);
+  if(a.error||b.error)toast('저장하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
+}
+async function setStock(pid,size,n){
+  const {error}=await db.from('variants').upsert({product_id:pid,size,stock:Math.max(0,n|0)});
+  if(error)toast('재고를 저장하지 못했어요');
+  return !error;
+}
+async function dropSize(pid,size){
+  const {error}=await db.from('variants').delete().eq('product_id',pid).eq('size',size);
+  if(error)toast('사이즈를 빼지 못했어요');
+  return !error;
+}
+
+/* 상품과 재고를 DB에서 읽어 화면이 쓰는 모양(S.products[].sizes)으로 맞춥니다. */
+async function loadShop(){
+  const [pr,va,cf]=await Promise.all([
+    db.from('products').select('*').order('no'),
+    db.from('variants').select('*'),
+    db.from('config').select('*').eq('id',true).single()
+  ]);
+  if(pr.error||va.error){
+    $('#dbNote').textContent='재고를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
+    return false;
+  }
+  S.products=pr.data.map(p=>({
+    id:p.id,no:p.no,name:p.name,price:p.price,kind:p.kind,color:p.color,cname:p.cname,
+    imgs:p.imgs||[],on:p.on_sale,
+    sizes:ordered(Object.fromEntries(va.data.filter(v=>v.product_id===p.id).map(v=>[v.size,v.stock])))
+  }));
+  if(!cf.error&&cf.data)S.cfg={ship:cf.data.ship,free:cf.data.free,hours:cf.data.hours,bank:cf.data.bank};
+  $('#dbNote').textContent='사이즈별 남은 수량은 창고와 바로 연결돼 있어요. 다른 분이 주문하면 이 화면에서도 곧바로 줄어듭니다.';
+  return true;
+}
+
+async function loadOrders(){
+  const {data,error}=await db.from('orders')
+    .select('*,order_lines(id,product_id,no,name,size,qty,price)')
+    .order('created_at',{ascending:false});
+  if(error){S.orders=[];return false}
+  S.orders=data.map(o=>({
+    id:o.id,name:o.name,phone:o.phone,addr:o.addr,payer:o.payer,memo:o.memo,
+    sub:o.sub,ship:o.ship,total:o.total,status:o.status,track:o.track||'',
+    ts:new Date(o.created_at).getTime(),due:new Date(o.due).getTime(),
+    lines:(o.order_lines||[]).slice().sort((a,b)=>a.id-b.id)
+      .map(l=>({pid:l.product_id,no:l.no,name:l.name,size:l.size,qty:l.qty,price:l.price}))
+  }));
+  return true;
+}
+
+/* 재고가 바뀌면 열려 있는 모든 화면에 바로 반영합니다. */
+let liveT;
+function onLive(){
+  clearTimeout(liveT);
+  liveT=setTimeout(async()=>{await loadShop();renderAll()},250);
+}
+db.channel('ojj-live')
+  .on('postgres_changes',{event:'*',schema:'public',table:'variants'},onLive)
+  .on('postgres_changes',{event:'*',schema:'public',table:'products'},onLive)
+  .subscribe();
 const MAXIMG=4,view={};
 const photo=(p,i)=>p.imgs&&p.imgs.length?p.imgs[Math.min(i||0,p.imgs.length-1)]:'';
 function shrink(file){
@@ -452,23 +514,36 @@ function shrink(file){
     im.onload=()=>{
       const k=Math.min(1,900/Math.max(im.naturalWidth,im.naturalHeight));
       const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
-      c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.82));
+      c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);
+      c.toBlob(b=>b?res(b):rej(new Error('encode')),'image/jpeg',.82);
     };
     im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('decode'))};
     im.src=u;
   });
 }
+/* 사진은 공용 저장소에 올립니다. 그래야 모든 손님에게 같은 사진이 보입니다. */
+const photoPath=url=>{const m=String(url).split('/'+PHOTOS+'/')[1];return m?decodeURIComponent(m.split('?')[0]):''};
 async function addPhotos(pid,files){
   const p=prod(pid);if(!p)return;p.imgs=p.imgs||[];
+  if(!admin)return toast('사진을 올리려면 로그인해 주세요');
   const room=MAXIMG-p.imgs.length;
   if(room<=0)return toast('사진은 상품당 4장까지예요. 하나를 지우고 올려 주세요');
   const list=[...files].filter(f=>f.type.startsWith('image/')||/\.(heic|heif)$/i.test(f.name)).slice(0,room);
   if(!list.length)return toast('사진 파일을 골라 주세요');
   const box=document.querySelector(`[data-upl="${CSS.escape(pid)}"]`)?.parentElement;if(box){box.classList.add('busy');box.firstChild.textContent='올리는 중'}
-  let ok=0,bad=0;
-  for(const f of list){try{p.imgs.push(await shrink(f));ok++}catch(e){bad++}}
-  if(ok&&!save()){p.imgs.splice(p.imgs.length-ok,ok);save();toast('저장 공간이 가득 찼어요. 안 쓰는 사진을 지운 뒤 다시 올려 주세요')}
-  else toast(ok?`#${p.no} 사진 ${ok}장을 올렸어요${bad?` · ${bad}장은 열 수 없는 형식이에요`:''}`:'이 사진은 열 수 없어요. JPG나 PNG로 올려 주세요');
+  let ok=0,bad=0,fail=0;
+  for(const f of list){
+    let blob;
+    try{blob=await shrink(f)}catch(e){bad++;continue}
+    const path=`${pid}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}.jpg`;
+    const up=await db.storage.from(PHOTOS).upload(path,blob,{contentType:'image/jpeg',cacheControl:'31536000'});
+    if(up.error){fail++;continue}
+    p.imgs.push(db.storage.from(PHOTOS).getPublicUrl(path).data.publicUrl);
+    ok++;
+  }
+  if(ok)await pushAdmin();
+  toast(ok?`#${p.no} 사진 ${ok}장을 올렸어요${bad?` · ${bad}장은 열 수 없는 형식이에요`:''}${fail?` · ${fail}장은 올리지 못했어요`:''}`
+         :(fail?'사진을 올리지 못했어요. 로그인이 풀렸는지 확인해 주세요':'이 사진은 열 수 없어요. JPG나 PNG로 올려 주세요'));
   renderAdmin();renderShop();renderCart();
 }
 
@@ -533,7 +608,8 @@ function openCart(on){
   if(on){if($('#pDone').classList.contains('on'))pane('pCart');$('#closeCart').focus()}
 }
 
-function placeOrder(e){
+let lastOrder=null;
+async function placeOrder(e){
   e.preventDefault();
   const v=id=>$('#'+id).value.trim();
   const phone=v('fPhone').replace(/\D/g,'');
@@ -543,18 +619,38 @@ function placeOrder(e){
   if(!v('fAddr1'))return toast('주소를 적어 주세요'),$('#fAddr1').focus();
   if(!$('#ag1').checked||!$('#ag2').checked)return toast('필수 동의 두 가지를 체크해 주세요');
   for(const l of S.cart){const p=prod(l.pid);if(!p||p.sizes[l.size]<l.qty){renderCart();renderShop();pane('pCart');return toast('방금 다른 분이 주문해서 재고가 바뀌었어요. 수량을 확인해 주세요')}}
-  const T=totals(),now=Date.now(),d=ymd(now);
-  const n=S.orders.filter(o=>o.id.startsWith('OJ'+d)).reduce((a,o)=>Math.max(a,parseInt(o.id.split('-')[1])||0),0)+1;
-  const o={id:'OJ'+d+'-'+String(n).padStart(3,'0'),name:v('fName'),phone,addr:(v('fAddr1')+' '+v('fAddr2')).trim(),payer:v('fPayer')||v('fName'),memo:v('fMemo'),
-    lines:S.cart.map(l=>{const p=prod(l.pid);p.sizes[l.size]-=l.qty;return{pid:p.id,no:p.no,name:p.name,size:l.size,qty:l.qty,price:p.price}}),
-    sub:T.sub,ship:T.ship,total:T.total,status:'입금대기',ts:now,due:now+S.cfg.hours*H,track:''};
-  S.orders.unshift(o);S.cart=[];
+
+  const btn=$('#orderForm').querySelector('button[type=submit]');
+  btn.disabled=true;btn.textContent='주문 접수 중…';
+  /* 재고 차감과 주문 기록은 데이터베이스가 한 덩어리로 처리합니다.
+     마지막 한 장을 두 사람이 동시에 담아도 여기서 한 명만 통과합니다. */
+  const {data:oid,error}=await db.rpc('place_order',{
+    p_name:v('fName'),p_phone:phone,
+    p_addr:(v('fAddr1')+' '+v('fAddr2')).trim(),
+    p_payer:v('fPayer')||v('fName'),p_memo:v('fMemo'),
+    p_lines:S.cart.map(l=>({pid:l.pid,size:l.size,qty:l.qty}))
+  });
+  btn.disabled=false;btn.textContent='주문하기';
+
+  if(error||!oid){
+    await loadShop();renderAll();pane('pCart');
+    return toast(error&&error.message?error.message:'주문에 실패했어요. 잠시 뒤 다시 시도해 주세요');
+  }
+
+  const look=await db.rpc('track_order',{p_id:oid,p_last4:phone.slice(-4)});
+  const o=look.data||{id:oid,total:totals().total,due:Date.now()+S.cfg.hours*H};
+  if(look.data)o.due=new Date(look.data.due).getTime();
+  o.payer=v('fPayer')||v('fName');
+  lastOrder={id:oid,phone};
+  S.cart=[];
   $('#orderForm').reset();
+  await loadShop();
   $('#pDone').innerHTML=`<div class="done"><p>주문이 접수됐어요</p><p class="big">${esc(o.id)}</p><p class="note">주문조회 때 이 번호와 연락처 뒤 4자리를 써요.</p></div>
   <div class="acct"><div class="row"><span>입금하실 금액</span><strong>${won(o.total)}</strong></div><div class="row"><span>입금자명</span><b>${esc(o.payer)}</b></div><div class="row"><span>입금 기한</span><b>${when(o.due)}까지</b></div><p style="margin:10px 0 6px;font-weight:700">${esc(S.cfg.bank)}</p><button class="ghost" type="button" id="copyBank">계좌번호 복사</button><div id="bankFallback"></div></div>
   <p class="note">기한 안에 입금이 확인되지 않으면 주문이 자동으로 취소되고 재고가 다른 분께 돌아가요. 입금 확인 후 순서대로 발송합니다.</p>
   <a class="cta" href="#track" style="display:grid;place-items:center;text-decoration:none" id="goTrack">주문조회로 가기</a>`;
-  renderShop();renderAdmin();pane('pDone');
+  renderShop();pane('pDone');
+  if(admin){await loadOrders();renderAdmin()}
 }
 
 function renderTrack(o){
@@ -568,10 +664,12 @@ function renderTrack(o){
   <p class="note">${o.lines.map(l=>`#${esc(l.no)} ${esc(l.name)} (${esc(l.size)}) × ${l.qty}`).join('<br>')}<br>합계 ${won(o.total)} (배송비 ${won(o.ship)})</p>`;
 }
 
-function cancel(o){
-  if(o.status==='취소')return;
-  o.lines.forEach(l=>{const p=prod(l.pid);if(p)p.sizes[l.size]=(p.sizes[l.size]||0)+l.qty});
-  o.status='취소';
+/* 취소는 데이터베이스가 처리합니다. 재고 복구와 상태 변경이 한 덩어리라
+   '취소는 됐는데 재고는 안 돌아온' 상태가 생기지 않습니다. */
+async function cancel(id){
+  const {error}=await db.rpc('cancel_order',{p_id:id});
+  if(error){toast(error.message||'취소하지 못했어요');return false}
+  return true;
 }
 function renderAdmin(){
   $('#gate').hidden=admin;$('#admin').hidden=!admin;
@@ -589,8 +687,8 @@ function renderAdmin(){
   <td class="n">${won(o.total)}</td>
   <td><select data-st="${esc(o.id)}" aria-label="주문 상태" ${o.status==='취소'?'disabled':''} class="${o.status==='입금대기'?'st-wait':''}">${ALL.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></td>
   <td><input data-tr="${esc(o.id)}" value="${esc(o.track)}" placeholder="운송장" aria-label="운송장 번호" size="12"></td></tr>`).join(''):'<tr><td colspan="6" class="note">해당하는 주문이 없어요.</td></tr>';
-  const nImg=S.products.reduce((a,p)=>a+(p.imgs||[]).length,0),used=Math.round(JSON.stringify(S).length/5e6*100);
-  $('#space').textContent=canStore?`지금 사진 ${nImg}장 · 저장 공간 약 ${used}% 사용 중.`:'이 브라우저에서는 저장이 막혀 있어 새로고침하면 사진이 사라져요.';
+  const nImg=S.products.reduce((a,p)=>a+(p.imgs||[]).length,0);
+  $('#space').textContent=`지금 사진 ${nImg}장이 공용 저장소에 올라가 있어요.`;
   $('#inv').innerHTML=S.products.slice().sort((a,b)=>a.no-b.no).map(p=>`<tr data-row="${esc(p.id)}"><td>#${esc(p.no)}</td><td><input class="nm" data-name="${esc(p.id)}" value="${esc(p.name)}" aria-label="#${esc(p.no)} 상품명"><br><span class="note">${esc(p.cname)}</span></td>
   <td><div class="ph">${(p.imgs||[]).map((s,i)=>`<figure class="${i?'':'main'}"><button type="button" class="pick" data-main="${esc(p.id)}" data-i="${i}" aria-label="${i?'대표 사진으로 지정':'대표 사진'}"><img src="${esc(s)}" alt=""></button><button type="button" class="rm" data-rmimg="${esc(p.id)}" data-i="${i}" aria-label="사진 삭제">✕</button></figure>`).join('')}${(p.imgs||[]).length<MAXIMG?`<label class="up">+ 사진<input type="file" accept="image/*" multiple data-upl="${esc(p.id)}" aria-label="#${esc(p.no)} 사진 올리기"></label>`:''}</div></td>
   <td><input type="number" min="0" step="100" data-price="${esc(p.id)}" value="${p.price}" aria-label="가격" style="width:110px"></td>
@@ -611,12 +709,24 @@ function route(){
   if(v==='admin')renderAdmin();
 }
 
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
   const b=e.target.closest('button,a,[data-kind]');if(!b)return;
   const d=b.dataset;
   if(d.view){view[d.view]=+d.i;renderShop();return}
   if(d.main){const p=prod(d.main),i=+d.i;if(i>0){p.imgs.unshift(...p.imgs.splice(i,1));save();renderAdmin();renderShop();renderCart();toast('대표 사진을 바꿨어요')}return}
-  if(d.rmimg){if(b.dataset.arm){const p=prod(d.rmimg);p.imgs.splice(+d.i,1);view[p.id]=0;save();renderAdmin();renderShop();renderCart();toast('사진을 지웠어요')}else{document.querySelectorAll('.rm[data-arm]').forEach(x=>{delete x.dataset.arm;x.textContent='✕'});b.dataset.arm='1';b.textContent='?';toast('한 번 더 누르면 지워져요')}return}
+  if(d.rmimg){
+    if(b.dataset.arm){
+      const p=prod(d.rmimg),url=p.imgs[+d.i],path=photoPath(url);
+      p.imgs.splice(+d.i,1);view[p.id]=0;
+      await pushAdmin();
+      if(path)await db.storage.from(PHOTOS).remove([path]);
+      renderAdmin();renderShop();renderCart();toast('사진을 지웠어요');
+    }else{
+      document.querySelectorAll('.rm[data-arm]').forEach(x=>{delete x.dataset.arm;x.textContent='✕'});
+      b.dataset.arm='1';b.textContent='?';toast('한 번 더 누르면 지워져요');
+    }
+    return;
+  }
   if(d.kind){kind=d.kind;renderKinds();renderShop()}
   else if(d.p&&d.s){sel[d.p]=d.s;renderShop()}
   else if(d.add){
@@ -634,31 +744,54 @@ document.addEventListener('click',e=>{
   else if(b.id==='closeCart')openCart(false);
   else if(b.id==='toCheck')pane('pCheck');
   else if(b.id==='back')pane('pCart');
-  else if(b.id==='goTrack'){openCart(false);const o=S.orders[0];$('#tId').value=o.id;$('#tPh').value=o.phone.slice(-4);renderTrack(o)}
+  else if(b.id==='goTrack'){openCart(false);if(lastOrder){$('#tId').value=lastOrder.id;$('#tPh').value=lastOrder.phone.slice(-4);const r=await db.rpc('track_order',{p_id:lastOrder.id,p_last4:lastOrder.phone.slice(-4)});if(r.data)renderTrack(r.data)}}
   else if(b.id==='copyBank')copy(S.cfg.bank.replace(/[^0-9-]/g,'').replace(/^-+|-+$/g,''),'#bankFallback');
-  else if(b.id==='expire'){const now=Date.now();let n=0;S.orders.forEach(o=>{if(o.status==='입금대기'&&o.due<now){cancel(o);n++}});save();renderAdmin();renderShop();renderCart();toast(n?`${n}건 취소하고 재고를 돌려놨어요`:'기한 지난 미입금 주문이 없어요')}
+  else if(b.id==='expire'){const {data:n,error}=await db.rpc('expire_orders');if(error)return toast(error.message||'처리하지 못했어요');await loadOrders();await loadShop();renderAll();toast(n?`${n}건 취소하고 재고를 돌려놨어요`:'기한 지난 미입금 주문이 없어요')}
   else if(d.cpaddr){const o=S.orders.find(x=>x.id===d.cpaddr);copy(`${o.name} ${o.phone}\n${o.addr}${o.memo?'\n메모: '+o.memo:''}`,'#copyFallback')}
   else if(b.id==='copyShip'){const r=S.orders.filter(o=>o.status==='배송준비');if(!r.length)return toast('배송준비 상태 주문이 없어요');copy(['주문번호\t받는분\t연락처\t주소\t상품\t메모',...r.map(o=>[o.id,o.name,o.phone,o.addr,o.lines.map(l=>`#${l.no} ${l.name} ${l.size}x${l.qty}`).join(', '),o.memo].join('\t'))].join('\n'),'#copyFallback')}
-  else if(b.id==='reset'){if(b.dataset.arm){S=seed();save();delete b.dataset.arm;b.textContent='예시 데이터로 초기화';renderAll();toast('초기화했어요')}else{b.dataset.arm='1';b.textContent='한 번 더 누르면 초기화돼요'}}
+  else if(b.id==='logout'){await db.auth.signOut();admin=false;S.orders=[];renderAdmin();toast('로그아웃했어요')}
 });
 $('#scrim').addEventListener('click',()=>openCart(false));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')openCart(false)});
-document.addEventListener('change',e=>{
+document.addEventListener('change',async e=>{
   const t=e.target,d=t.dataset;
   if(d.upl){const f=t.files;if(f&&f.length)addPhotos(d.upl,f);return}
   if(d.name){const p=prod(d.name),v=t.value.trim();if(!v){t.value=p.name;return toast('상품명은 비워 둘 수 없어요')}p.name=v;save();renderShop();renderCart();toast(`#${p.no} 상품명을 바꿨어요`);return}
   if(d.szon){
-    const p=prod(d.szon),k=d.s;p.off=p.off||{};
-    if(t.checked){p.sizes[k]=p.off[k]||0;delete p.off[k]}
-    else{if(Object.keys(p.sizes).length<=1){t.checked=true;return toast('사이즈는 하나 이상 있어야 해요')}p.off[k]=p.sizes[k];delete p.sizes[k];if(sel[p.id]===k)delete sel[p.id]}
-    p.sizes=ordered(p.sizes);save();renderAdmin();renderShop();renderCart();
+    const p=prod(d.szon),k=d.s;
+    if(t.checked){
+      if(!await setStock(p.id,k,0)){t.checked=false;return}
+      p.sizes[k]=0;
+    }else{
+      if(Object.keys(p.sizes).length<=1){t.checked=true;return toast('사이즈는 하나 이상 있어야 해요')}
+      if(p.sizes[k]>0&&!t.dataset.arm){t.checked=true;t.dataset.arm='1';return toast(`${k}에 재고가 ${p.sizes[k]}개 남아 있어요. 한 번 더 누르면 뺍니다`)}
+      delete t.dataset.arm;
+      if(!await dropSize(p.id,k)){t.checked=true;return}
+      delete p.sizes[k];if(sel[p.id]===k)delete sel[p.id];
+    }
+    p.sizes=ordered(p.sizes);renderAdmin();renderShop();renderCart();
     toast(t.checked?`#${p.no}에 ${k} 사이즈를 넣었어요. 재고 수량을 입력해 주세요`:`#${p.no}에서 ${k} 사이즈를 뺐어요`);return}
   if(d.nsz){t.closest('.szi').classList.toggle('on',t.checked);return}
   if(t.id==='hide'){hideSold=t.checked;renderShop()}
   else if(t.id==='fStatus'){filt=t.value;renderAdmin()}
-  else if(d.st){const o=S.orders.find(x=>x.id===d.st);if(t.value==='취소')cancel(o);else o.status=t.value;save();renderAdmin();renderShop();renderCart()}
-  else if(d.tr){const o=S.orders.find(x=>x.id===d.tr);o.track=t.value.trim();if(o.track&&o.status==='배송준비')o.status='발송완료';save();renderAdmin()}
-  else if(d.stock){prod(d.stock).sizes[d.s]=Math.max(0,parseInt(t.value)||0);save();renderAdmin();renderShop();renderCart()}
+  else if(d.st){
+    const o=S.orders.find(x=>x.id===d.st);
+    if(t.value==='취소'){if(!await cancel(o.id)){t.value=o.status;return}}
+    else{const {error}=await db.from('orders').update({status:t.value}).eq('id',o.id);if(error){t.value=o.status;return toast('상태를 바꾸지 못했어요')}}
+    await loadOrders();await loadShop();renderAll();
+  }
+  else if(d.tr){
+    const o=S.orders.find(x=>x.id===d.tr),track=t.value.trim();
+    const patch={track};if(track&&o.status==='배송준비')patch.status='발송완료';
+    const {error}=await db.from('orders').update(patch).eq('id',o.id);
+    if(error)return toast('운송장을 저장하지 못했어요');
+    await loadOrders();renderAdmin();
+  }
+  else if(d.stock){
+    const n=Math.max(0,parseInt(t.value)||0);
+    if(!await setStock(d.stock,d.s,n))return;
+    prod(d.stock).sizes[d.s]=n;renderAdmin();renderShop();renderCart();
+  }
   else if(d.price){prod(d.price).price=Math.max(0,parseInt(t.value)||0);save();renderShop();renderCart()}
   else if(d.on){prod(d.on).on=t.checked;save();renderShop()}
   else if(['cShip','cFree','cHours'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);save();renderCart()}
@@ -671,17 +804,43 @@ inv.addEventListener('dragleave',e=>{const r=rowOf(e);if(r&&!r.contains(e.relate
 inv.addEventListener('drop',e=>{const r=rowOf(e);if(!r)return;e.preventDefault();r.classList.remove('drop');const f=e.dataTransfer&&e.dataTransfer.files;if(f&&f.length)addPhotos(r.dataset.row,f)});
 $('#q').addEventListener('input',e=>{q=e.target.value;renderShop()});
 $('#orderForm').addEventListener('submit',placeOrder);
-$('#trackForm').addEventListener('submit',e=>{e.preventDefault();const id=$('#tId').value.trim().toUpperCase(),ph=$('#tPh').value.trim();const o=S.orders.find(x=>x.id===id&&x.phone.endsWith(ph)&&ph.length===4);if(!o){$('#trackOut').innerHTML='<p class="st-wait">주문을 찾지 못했어요. 주문번호와 연락처 뒤 4자리를 확인해 주세요.</p>';return}renderTrack(o)});
-$('#gateForm').addEventListener('submit',e=>{e.preventDefault();if($('#pin').value==='0000'){admin=true;renderAdmin()}else toast('PIN이 맞지 않아요')});
-$('#addForm').addEventListener('submit',e=>{
+/* 주문조회는 주문번호와 연락처 뒤 4자리를 둘 다 맞춰야 자기 주문 하나만 돌려받습니다.
+   손님은 주문 목록을 통째로 읽을 수 없습니다. */
+$('#trackForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const id=$('#tId').value.trim().toUpperCase(),ph=$('#tPh').value.trim();
+  const miss=()=>{$('#trackOut').innerHTML='<p class="st-wait">주문을 찾지 못했어요. 주문번호와 연락처 뒤 4자리를 확인해 주세요.</p>'};
+  if(ph.length!==4)return miss();
+  const {data,error}=await db.rpc('track_order',{p_id:id,p_last4:ph});
+  if(error||!data)return miss();
+  renderTrack(data);
+});
+$('#gateForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const btn=e.target.querySelector('button[type=submit]');
+  btn.disabled=true;
+  const {error}=await db.auth.signInWithPassword({email:$('#aEmail').value.trim(),password:$('#aPw').value});
+  btn.disabled=false;
+  $('#aPw').value='';
+  if(error)return toast('이메일이나 비밀번호가 맞지 않아요');
+  admin=true;await loadOrders();renderAdmin();
+});
+$('#addForm').addEventListener('submit',async e=>{
   e.preventDefault();
   const sizes={};SIZES.forEach(k=>{if($('#nsz-'+k).checked)sizes[k]=Math.max(0,parseInt($('#nq-'+k).value)||0)});
   if(!Object.keys(sizes).length)return toast('사이즈를 하나 이상 체크해 주세요');
   const no=parseInt($('#nNo').value);
   if(S.products.some(p=>p.no===no))return toast('#'+no+'번은 이미 있어요');
   const id='p'+Date.now().toString(36),files=[...($('#nPhoto').files||[])];
-  S.products.push({id,no,name:$('#nName').value.trim(),price:parseInt($('#nPrice').value)||0,kind:$('#nKind').value,color:$('#nColor').value,cname:$('#nCname').value.trim(),sizes,imgs:[],on:true});
-  save();e.target.reset();document.querySelectorAll('#nSz .szi').forEach(x=>x.classList.remove('on'));renderAdmin();renderShop();toast('#'+no+'번 상품을 창고에 추가했어요');
+  const row={id,no,name:$('#nName').value.trim(),price:parseInt($('#nPrice').value)||0,
+    kind:$('#nKind').value,color:$('#nColor').value,cname:$('#nCname').value.trim(),imgs:[],on_sale:true};
+  const a=await db.from('products').insert(row);
+  if(a.error)return toast('상품을 추가하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
+  const b=await db.from('variants').insert(Object.entries(sizes).map(([size,stock])=>({product_id:id,size,stock})));
+  if(b.error)toast('재고를 저장하지 못했어요. 재고 칸에서 다시 입력해 주세요');
+  await loadShop();
+  e.target.reset();document.querySelectorAll('#nSz .szi').forEach(x=>x.classList.remove('on'));
+  renderAdmin();renderShop();toast('#'+no+'번 상품을 창고에 추가했어요');
   if(files.length)addPhotos(id,files);
 });
 $('#nSz').innerHTML=SIZES.map(k=>`<div class="szi"><label><input type="checkbox" id="nsz-${k}" data-nsz="${k}">${k}</label><input type="number" min="0" value="0" id="nq-${k}" aria-label="${k} 수량"></div>`).join('');
@@ -689,7 +848,16 @@ $('#nSz').addEventListener('input',e=>{const t=e.target;if(t.type!=='number')ret
 $('#nKind').innerHTML=Object.entries(KINDS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
 function renderAll(){renderKinds();renderShop();renderCart();renderAdmin()}
 window.addEventListener('hashchange',route);
-renderAll();route();
+
+/* 상품이 오기 전에 화면을 그리면 장바구니가 비워지므로, 먼저 불러온 뒤 그립니다. */
+(async function boot(){
+  renderKinds();
+  const {data:{session}}=await db.auth.getSession();
+  admin=!!session;
+  await loadShop();
+  if(admin)await loadOrders();
+  renderAll();route();
+})();
 }
 </script>
 </body>
