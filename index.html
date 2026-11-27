@@ -445,13 +445,12 @@ let S={products:[],cfg:{ship:4000,free:100000,hours:24,bank:''},cart:[],orders:[
 const canStore=(()=>{try{localStorage.setItem('ojj-t','1');localStorage.removeItem('ojj-t');return true}catch(e){return false}})();
 try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Array.isArray(c.cart))S.cart=c.cart}catch(e){}
 
-/* save()는 장바구니를 저장하고, 관리자가 켜져 있을 때만 상품·설정을 DB로 밀어 올립니다.
-   재고(variants)는 여기서 건드리지 않습니다 — 손님 주문으로 시시각각 바뀌는 값이라
-   화면에 있던 옛 숫자를 되돌려 쓰는 일이 없어야 하기 때문입니다. 재고는 setStock()으로만 씁니다. */
-let pushT;
+/* save()는 장바구니만 저장합니다. 예전에는 여기서 상품도 DB로 밀어 올렸는데,
+   save()가 화면을 그릴 때마다 불리기 때문에 관리자로 로그인해 있으면
+   그리기 → 쓰기 → 실시간 이벤트 → 다시 그리기 → 또 쓰기로 끝없이 돌았습니다.
+   상품 변경은 그 값을 실제로 바꾼 곳에서 pushAdmin()을 직접 부릅니다. */
 const save=()=>{
   if(canStore){try{localStorage.setItem(KEY,JSON.stringify({cart:S.cart}))}catch(e){}}
-  if(admin){clearTimeout(pushT);pushT=setTimeout(pushAdmin,400)}
   return true;
 };
 async function pushAdmin(){
@@ -848,7 +847,7 @@ document.addEventListener('change',async e=>{
     else clear();
     return;
   }
-  if(d.name){const p=prod(d.name),v=t.value.trim();if(!v){t.value=p.name;return toast('상품명은 비워 둘 수 없어요')}p.name=v;save();renderShop();renderCart();toast(`#${p.no} 상품명을 바꿨어요`);return}
+  if(d.name){const p=prod(d.name),v=t.value.trim();if(!v){t.value=p.name;return toast('상품명은 비워 둘 수 없어요')}p.name=v;await pushAdmin();renderShop();renderCart();toast(`#${p.no} 상품명을 바꿨어요`);return}
   if(d.szon){
     const p=prod(d.szon),k=d.s;
     if(t.checked){
@@ -884,10 +883,10 @@ document.addEventListener('change',async e=>{
     if(!await setStock(d.stock,d.s,n))return;
     prod(d.stock).sizes[d.s]=n;renderAdmin();renderShop();renderCart();
   }
-  else if(d.price){prod(d.price).price=Math.max(0,parseInt(t.value)||0);save();renderShop();renderCart()}
-  else if(d.on){prod(d.on).on=t.checked;save();renderShop()}
-  else if(['cShip','cFree','cHours'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);save();renderCart()}
-  else if(t.id==='cBank'){S.cfg.bank=t.value.trim();save()}
+  else if(d.price){prod(d.price).price=Math.max(0,parseInt(t.value)||0);await pushAdmin();renderShop();renderCart()}
+  else if(d.on){prod(d.on).on=t.checked;await pushAdmin();renderShop()}
+  else if(['cShip','cFree','cHours'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);await pushAdmin();renderCart()}
+  else if(t.id==='cBank'){S.cfg.bank=t.value.trim();await pushAdmin()}
 });
 const inv=$('#inv');
 const rowOf=e=>e.target.closest&&e.target.closest('tr[data-row]');
