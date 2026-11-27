@@ -335,7 +335,7 @@ td input[data-price]{width:100%!important}
     </div>
     <div class="panel">
       <h2>창고 재고와 상품 사진</h2>
-      <p class="note">‘+ 사진’을 눌러 휴대폰 사진첩이나 PC에서 고르세요. PC에서는 사진 파일을 상품 줄에 끌어다 놓아도 됩니다. 상품당 4장까지 올릴 수 있고, 사진을 누르면 대표 사진이 됩니다. 올린 사진은 자동으로 줄여서 저장해요. <span id="space"></span></p>
+      <p class="note">사진 넣는 방법은 세 가지예요. ① ‘+ 사진’을 눌러 고르기 ② 사진 파일을 상품 줄에 <b>끌어다 놓기</b> ③ 사진을 복사한 뒤 그 상품 줄을 한 번 누르고 <b>Ctrl+V</b>. ①이 안 되는 브라우저에서는 ②나 ③을 쓰세요. 상품당 4장까지 올릴 수 있고, 사진을 누르면 대표 사진이 됩니다. 올린 사진은 자동으로 줄여서 저장해요. <span id="space"></span></p>
       <div class="scroll"><table class="stack"><thead><tr><th>번호</th><th>상품</th><th>사진</th><th>가격</th><th>사이즈별 재고</th><th>판매</th></tr></thead><tbody id="inv"></tbody></table></div>
     </div>
     <div class="panel">
@@ -879,6 +879,26 @@ const rowOf=e=>e.target.closest&&e.target.closest('tr[data-row]');
 inv.addEventListener('dragover',e=>{const r=rowOf(e);if(!r)return;e.preventDefault();inv.querySelectorAll('tr.drop').forEach(x=>x!==r&&x.classList.remove('drop'));r.classList.add('drop')});
 inv.addEventListener('dragleave',e=>{const r=rowOf(e);if(r&&!r.contains(e.relatedTarget))r.classList.remove('drop')});
 inv.addEventListener('drop',e=>{const r=rowOf(e);if(!r)return;e.preventDefault();r.classList.remove('drop');const f=e.dataTransfer&&e.dataTransfer.files;if(f&&f.length)addPhotos(r.dataset.row,f)});
+/* 파일 선택 창이 열려도 고른 사진이 페이지로 전달되지 않는 환경이 있습니다.
+   그럴 때를 위해 '복사해서 붙여넣기' 길을 함께 둡니다. */
+let pasteTarget=null;
+document.addEventListener('pointerdown',e=>{
+  if(!e.target.closest)return;
+  const u=e.target.closest('[data-upl]');
+  if(u){pasteTarget=u.dataset.upl;return}
+  const r=e.target.closest('tr[data-row]');
+  if(r)pasteTarget=r.dataset.row;
+},true);
+document.addEventListener('paste',async e=>{
+  if(!admin||!$('#v-admin').classList.contains('on'))return;
+  const files=[...((e.clipboardData&&e.clipboardData.files)||[])].filter(f=>f.type.startsWith('image/'));
+  if(!files.length)return;
+  e.preventDefault();
+  if(!pasteTarget){toast('먼저 사진을 넣을 상품 줄을 한 번 누른 뒤 붙여넣어 주세요');return}
+  const p=prod(pasteTarget);
+  toast(`#${p?p.no:''} 에 붙여넣는 중…`);
+  await addPhotos(pasteTarget,files);
+});
 $('#q').addEventListener('input',e=>{q=e.target.value;renderShop()});
 $('#orderForm').addEventListener('submit',placeOrder);
 /* 주문조회는 주문번호와 연락처 뒤 4자리를 둘 다 맞춰야 자기 주문 하나만 돌려받습니다.
