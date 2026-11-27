@@ -521,6 +521,11 @@ const photo=(p,i)=>p.imgs&&p.imgs.length?p.imgs[Math.min(i||0,p.imgs.length-1)]:
 function shrink(file){
   return new Promise((res,rej)=>{
     const u=URL.createObjectURL(file),im=new Image();
+    /* 브라우저가 못 여는 형식이면 onload도 onerror도 오지 않고 그냥 멈추는 경우가
+       있어서, 15초가 지나면 실패로 보고합니다. 매달린 채로 두지 않기 위함입니다. */
+    const t=setTimeout(()=>{URL.revokeObjectURL(u);rej(new Error('timeout'))},15000);
+    const fin=fn=>(...a)=>{clearTimeout(t);fn(...a)};
+    res=fin(res);rej=fin(rej);
     im.onload=()=>{
       const k=Math.min(1,900/Math.max(im.naturalWidth,im.naturalHeight));
       const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
@@ -534,30 +539,58 @@ function shrink(file){
 /* 사진은 공용 저장소에 올립니다. 그래야 모든 손님에게 같은 사진이 보입니다. */
 const photoPath=url=>{const m=String(url).split('/'+PHOTOS+'/')[1];return m?decodeURIComponent(m.split('?')[0]):''};
 async function addPhotos(pid,files){
-  const p=prod(pid);if(!p)return;p.imgs=p.imgs||[];
-  if(!admin)return toast('사진을 올리려면 로그인해 주세요');
-  const room=MAXIMG-p.imgs.length;
-  if(room<=0)return toast('사진은 상품당 4장까지예요. 하나를 지우고 올려 주세요');
-  const list=[...files].filter(f=>f.type.startsWith('image/')||/\.(heic|heif)$/i.test(f.name)).slice(0,room);
-  if(!list.length)return toast('사진 파일을 골라 주세요');
-  const box=document.querySelector(`[data-upl="${CSS.escape(pid)}"]`)?.parentElement;if(box){box.classList.add('busy');box.firstChild.textContent='올리는 중'}
-  let ok=0,bad=0,fail=0;
-  for(const f of list){
-    let blob;
-    try{blob=await shrink(f)}catch(e){bad++;continue}
-    const path=`${pid}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}.jpg`;
-    const up=await db.storage.from(PHOTOS).upload(path,blob,{contentType:'image/jpeg',cacheControl:'31536000'});
-    if(up.error){fail++;continue}
-    p.imgs.push(db.storage.from(PHOTOS).getPublicUrl(path).data.publicUrl);
-    ok++;
+  /* 어떤 경우에도 조용히 끝나지 않게, 전체를 감싸고 마지막에 반드시 보고합니다.
+     사진이 안 올라가는데 아무 메시지도 없으면 원인을 찾을 길이 없기 때문입니다. */
+  const box=document.querySelector(`[data-upl="${CSS.escape(pid)}"]`)?.parentElement;
+  const done=()=>{if(box){box.classList.remove('busy');box.firstChild.textContent='+ 사진'}};
+  try{
+    const p=prod(pid);
+    if(!p){done();return toast('상품을 찾지 못했어요. 새로고침해 주세요')}
+    p.imgs=p.imgs||[];
+    if(!admin){done();return toast('사진을 올리려면 로그인해 주세요')}
+    const room=MAXIMG-p.imgs.length;
+    if(room<=0){done();return toast('사진은 상품당 4장까지예요. 하나를 지우고 올려 주세요')}
+    const all=[...files];
+    if(!all.length){done();return toast('사진 파일을 골라 주세요')}
+    const list=all.filter(f=>f.type.startsWith('image/')||/\.(heic|heif|jpe?g|png|webp)$/i.test(f.name)).slice(0,room);
+    if(!list.length){done();return toast(`사진 파일이 아니에요 (${esc(all[0].name)}). JPG나 PNG로 올려 주세요`)}
+    if(box){box.classList.add('busy');box.firstChild.textContent='올리는 중'}
+
+    let ok=0,bad=0,fail=0,why='';
+    for(const f of list){
+      let blob;
+      try{
+        blob=await shrink(f);
+      }catch(e){
+        bad++;
+        why=e&&e.message==='timeout'
+          ? `${f.name} 변환이 끝나지 않았어요`
+          : (/\.(heic|heif)$/i.test(f.name)
+              ? `${f.name}은 아이폰 HEIC 형식이라 이 브라우저에서 열 수 없어요`
+              : `${f.name}을 열 수 없어요`);
+        continue;
+      }
+      const path=`${pid}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}.jpg`;
+      const up=await db.storage.from(PHOTOS).upload(path,blob,{contentType:'image/jpeg',cacheControl:'31536000'});
+      if(up.error){fail++;why=up.error.message||'업로드가 거부됐어요';continue}
+      p.imgs.push(db.storage.from(PHOTOS).getPublicUrl(path).data.publicUrl);
+      ok++;
+    }
+    if(ok)await pushAdmin();
+    done();
+    toast(ok?`#${p.no} 사진 ${ok}장을 올렸어요${bad||fail?` · ${bad+fail}장 실패: ${why}`:''}`
+           :`사진을 올리지 못했어요 — ${why||'원인을 알 수 없어요'}`);
+    renderAdmin();renderShop();renderCart();
+  }catch(e){
+    done();
+    toast('사진 처리 중 문제가 생겼어요: '+((e&&e.message)||e));
   }
-  if(ok)await pushAdmin();
-  toast(ok?`#${p.no} 사진 ${ok}장을 올렸어요${bad?` · ${bad}장은 열 수 없는 형식이에요`:''}${fail?` · ${fail}장은 올리지 못했어요`:''}`
-         :(fail?'사진을 올리지 못했어요. 로그인이 풀렸는지 확인해 주세요':'이 사진은 열 수 없어요. JPG나 PNG로 올려 주세요'));
-  renderAdmin();renderShop();renderCart();
 }
 
 let q='',kind='all',hideSold=false,admin=false,filt='all';
+/* 사진 삭제 확인 상태. 버튼의 data-속성에 두면 실시간 갱신으로 화면이
+   다시 그려질 때 풀려버려서, 화면 밖에 따로 보관합니다. */
+let armedPhoto=null;
 const sel={};
 const prod=id=>S.products.find(p=>p.id===id);
 const total=p=>Object.values(p.sizes).reduce((a,b)=>a+(+b||0),0);
@@ -704,6 +737,11 @@ function renderAdmin(){
   <td><input type="number" min="0" step="100" data-price="${esc(p.id)}" value="${p.price}" aria-label="가격" style="width:110px"></td>
   <td><div class="szg">${[...SIZES,...Object.keys(p.sizes).filter(k=>!SIZES.includes(k))].map(k=>{const on=k in p.sizes;return `<div class="szi${on?' on':''}"><label><input type="checkbox" data-szon="${esc(p.id)}" data-s="${esc(k)}" ${on?'checked':''}>${esc(k)}</label>${on?`<input type="number" min="0" data-stock="${esc(p.id)}" data-s="${esc(k)}" value="${p.sizes[k]}" aria-label="${esc(k)} 재고" class="${p.sizes[k]<=0?'st-wait':''}">`:''}</div>`}).join('')}</div></td>
   <td><label class="chk"><input type="checkbox" data-on="${esc(p.id)}" ${p.on?'checked':''}> 노출</label></td></tr>`).join('');
+  if(armedPhoto){
+    const [ap,ai]=armedPhoto.split(':');
+    const el=document.querySelector(`.rm[data-rmimg="${CSS.escape(ap)}"][data-i="${CSS.escape(ai)}"]`);
+    if(el)el.textContent='?';else armedPhoto=null;
+  }
   $('#cShip').value=S.cfg.ship;$('#cFree').value=S.cfg.free;$('#cHours').value=S.cfg.hours;$('#cBank').value=S.cfg.bank;
 }
 function copy(text,box){
@@ -725,15 +763,18 @@ document.addEventListener('click',async e=>{
   if(d.view){view[d.view]=+d.i;renderShop();return}
   if(d.main){const p=prod(d.main),i=+d.i;if(i>0){p.imgs.unshift(...p.imgs.splice(i,1));save();renderAdmin();renderShop();renderCart();toast('대표 사진을 바꿨어요')}return}
   if(d.rmimg){
-    if(b.dataset.arm){
+    const key=d.rmimg+':'+d.i;
+    if(armedPhoto===key){
+      armedPhoto=null;
       const p=prod(d.rmimg),url=p.imgs[+d.i],path=photoPath(url);
       p.imgs.splice(+d.i,1);view[p.id]=0;
       await pushAdmin();
       if(path)await db.storage.from(PHOTOS).remove([path]);
       renderAdmin();renderShop();renderCart();toast('사진을 지웠어요');
     }else{
-      document.querySelectorAll('.rm[data-arm]').forEach(x=>{delete x.dataset.arm;x.textContent='✕'});
-      b.dataset.arm='1';b.textContent='?';toast('한 번 더 누르면 지워져요');
+      armedPhoto=key;
+      document.querySelectorAll('.rm').forEach(x=>{x.textContent='✕'});
+      b.textContent='?';toast('한 번 더 누르면 지워져요');
     }
     return;
   }
@@ -765,7 +806,15 @@ $('#scrim').addEventListener('click',()=>openCart(false));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')openCart(false)});
 document.addEventListener('change',async e=>{
   const t=e.target,d=t.dataset;
-  if(d.upl){const f=t.files;if(f&&f.length)addPhotos(d.upl,f);return}
+  if(d.upl){
+    const f=t.files;
+    /* 값을 비워 두지 않으면, 같은 사진을 다시 고를 때 브라우저가 change 를
+       보내지 않아 아무 일도 일어나지 않습니다. */
+    const clear=()=>{try{t.value=''}catch(e){}};
+    if(f&&f.length){const list=[...f];clear();await addPhotos(d.upl,list)}
+    else clear();
+    return;
+  }
   if(d.name){const p=prod(d.name),v=t.value.trim();if(!v){t.value=p.name;return toast('상품명은 비워 둘 수 없어요')}p.name=v;save();renderShop();renderCart();toast(`#${p.no} 상품명을 바꿨어요`);return}
   if(d.szon){
     const p=prod(d.szon),k=d.s;
