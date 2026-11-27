@@ -453,11 +453,20 @@ const save=()=>{
 };
 async function pushAdmin(){
   if(!admin||!S.products.length)return;
+  /* imgs 는 일부러 뺍니다. 여기서 같이 올리면, 화면에 남아 있던 옛 목록이
+     방금 올린 사진 기록을 덮어쓸 수 있습니다. 사진은 setImgs() 로만 씁니다. */
   const rows=S.products.map(p=>({id:p.id,no:p.no,name:p.name,price:p.price,kind:p.kind,
-    color:p.color,cname:p.cname,imgs:p.imgs||[],on_sale:!!p.on}));
+    color:p.color,cname:p.cname,on_sale:!!p.on}));
   const a=await db.from('products').upsert(rows);
   const b=await db.from('config').update({ship:S.cfg.ship,free:S.cfg.free,hours:S.cfg.hours,bank:S.cfg.bank}).eq('id',true);
   if(a.error||b.error)toast('저장하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
+}
+/* 사진 목록은 바뀐 상품 하나만 바로 씁니다. 재고와 같은 이유로,
+   전체를 통째로 올리는 pushAdmin 에 맡기지 않습니다. */
+async function setImgs(pid,imgs){
+  const {error}=await db.from('products').update({imgs}).eq('id',pid);
+  if(error)toast('사진 정보를 저장하지 못했어요: '+error.message);
+  return !error;
 }
 async function setStock(pid,size,n){
   const {error}=await db.from('variants').upsert({product_id:pid,size,stock:Math.max(0,n|0)});
@@ -576,10 +585,18 @@ async function addPhotos(pid,files){
       p.imgs.push(db.storage.from(PHOTOS).getPublicUrl(path).data.publicUrl);
       ok++;
     }
-    if(ok)await pushAdmin();
+    let saved=true;
+    if(ok)saved=await setImgs(pid,p.imgs);
     done();
-    toast(ok?`#${p.no} 사진 ${ok}장을 올렸어요${bad||fail?` · ${bad+fail}장 실패: ${why}`:''}`
-           :`사진을 올리지 못했어요 — ${why||'원인을 알 수 없어요'}`);
+    if(ok&&!saved){
+      // 파일은 올라갔지만 상품에 기록되지 않았으면 떠도는 파일을 치웁니다.
+      const orphans=p.imgs.slice(-ok).map(photoPath).filter(Boolean);
+      p.imgs.splice(p.imgs.length-ok,ok);
+      if(orphans.length)await db.storage.from(PHOTOS).remove(orphans);
+    }else{
+      toast(ok?`#${p.no} 사진 ${ok}장을 올렸어요${bad||fail?` · ${bad+fail}장 실패: ${why}`:''}`
+             :`사진을 올리지 못했어요 — ${why||'원인을 알 수 없어요'}`);
+    }
     renderAdmin();renderShop();renderCart();
   }catch(e){
     done();
@@ -761,14 +778,15 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('button,a,[data-kind]');if(!b)return;
   const d=b.dataset;
   if(d.view){view[d.view]=+d.i;renderShop();return}
-  if(d.main){const p=prod(d.main),i=+d.i;if(i>0){p.imgs.unshift(...p.imgs.splice(i,1));save();renderAdmin();renderShop();renderCart();toast('대표 사진을 바꿨어요')}return}
+  if(d.main){const p=prod(d.main),i=+d.i;if(i>0){p.imgs.unshift(...p.imgs.splice(i,1));if(await setImgs(p.id,p.imgs)){renderAdmin();renderShop();renderCart();toast('대표 사진을 바꿨어요')}}return}
   if(d.rmimg){
     const key=d.rmimg+':'+d.i;
     if(armedPhoto===key){
       armedPhoto=null;
       const p=prod(d.rmimg),url=p.imgs[+d.i],path=photoPath(url);
+      const kept=p.imgs.slice();
       p.imgs.splice(+d.i,1);view[p.id]=0;
-      await pushAdmin();
+      if(!await setImgs(p.id,p.imgs)){p.imgs=kept;return}
       if(path)await db.storage.from(PHOTOS).remove([path]);
       renderAdmin();renderShop();renderCart();toast('사진을 지웠어요');
     }else{
