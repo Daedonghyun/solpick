@@ -363,6 +363,7 @@ td input[data-price]{width:100%!important}
         <label class="fld"><span>기본 배송비(원)</span><input id="cShip" type="number" min="0" step="100"></label>
         <label class="fld"><span>무료배송 기준(원)</span><input id="cFree" type="number" min="0" step="1000"></label>
         <label class="fld"><span>입금기한(시간)</span><input id="cHours" type="number" min="1"></label>
+        <label class="fld"><span>제주·도서산간 추가(원)</span><input id="cRemote" type="number" min="0" step="500"></label>
         <label class="fld"><span>입금 계좌</span><input id="cBank"></label>
       </div>
       <button class="ghost" id="logout" type="button">로그아웃</button>
@@ -389,6 +390,7 @@ td input[data-price]{width:100%!important}
       <label class="fld"><span>연락처</span><input id="fPhone" inputmode="tel" autocomplete="tel" placeholder="010-0000-0000"></label>
       <label class="fld"><span>주소</span><input id="fAddr1" autocomplete="street-address" placeholder="도로명 주소"></label>
       <label class="fld"><span>상세 주소</span><input id="fAddr2" autocomplete="address-line2" placeholder="동·호수"></label>
+      <label class="agree" id="fRemoteWrap"><input type="checkbox" id="fRemote"> <span id="fRemoteTxt">제주·도서산간 지역이에요</span></label>
       <label class="fld"><span>배송 메모</span><input id="fMemo" placeholder="문 앞에 놓아 주세요"></label>
       <div class="pay">
         <label><input type="radio" name="pay" value="bank" checked> 무통장입금</label>
@@ -433,7 +435,7 @@ const SB_KEY='sb_publishable_bS4Madd_OqpuwDjHOHtlRA_6fn9qFi-';
 const PHOTOS='product-photos';
 const db=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,storageKey:'ojj-auth'}});
 
-let S={products:[],cfg:{ship:4000,free:100000,hours:24,bank:''},cart:[],orders:[]};
+let S={products:[],cfg:{ship:4000,free:100000,hours:24,remote:7000,bank:''},cart:[],orders:[]};
 
 const canStore=(()=>{try{localStorage.setItem('ojj-t','1');localStorage.removeItem('ojj-t');return true}catch(e){return false}})();
 try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Array.isArray(c.cart))S.cart=c.cart}catch(e){}
@@ -457,7 +459,7 @@ async function setProduct(pid,patch){
 }
 async function pushCfg(){
   if(!admin)return false;
-  const {error}=await db.from('config').update({ship:S.cfg.ship,free:S.cfg.free,hours:S.cfg.hours,bank:S.cfg.bank}).eq('id',true);
+  const {error}=await db.from('config').update({ship:S.cfg.ship,free:S.cfg.free,hours:S.cfg.hours,remote:S.cfg.remote,bank:S.cfg.bank}).eq('id',true);
   if(error)toast('저장하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
   return !error;
 }
@@ -508,7 +510,7 @@ async function loadShop(){
     imgs:p.imgs||[],on:p.on_sale,
     sizes:ordered(Object.fromEntries(va.data.filter(v=>v.product_id===p.id).map(v=>[v.size,v.stock])))
   }));
-  if(!cf.error&&cf.data)S.cfg={ship:cf.data.ship,free:cf.data.free,hours:cf.data.hours,bank:cf.data.bank};
+  if(!cf.error&&cf.data)S.cfg={ship:cf.data.ship,free:cf.data.free,hours:cf.data.hours,remote:cf.data.remote??0,bank:cf.data.bank};
   $('#dbNote').textContent='사이즈별 남은 수량은 창고와 바로 연결돼 있어요. 다른 분이 주문하면 이 화면에서도 곧바로 줄어듭니다.';
   return true;
 }
@@ -520,7 +522,7 @@ async function loadOrders(){
   if(error){S.orders=[];return false}
   S.orders=data.map(o=>({
     id:o.id,name:o.name,phone:o.phone,addr:o.addr,payer:o.payer,memo:o.memo,
-    sub:o.sub,ship:o.ship,total:o.total,status:o.status,track:o.track||'',
+    sub:o.sub,ship:o.ship,remote:o.remote||0,total:o.total,status:o.status,track:o.track||'',
     ts:new Date(o.created_at).getTime(),due:new Date(o.due).getTime(),
     lines:(o.order_lines||[]).slice().sort((a,b)=>a.id-b.id)
       .map(l=>({pid:l.product_id,no:l.no,name:l.name,size:l.size,qty:l.qty,price:l.price}))
@@ -665,7 +667,10 @@ function renderShop(){
 function totals(){
   const sub=S.cart.reduce((a,l)=>{const p=prod(l.pid);return a+(p?p.price*l.qty:0)},0);
   const ship=sub===0||sub>=S.cfg.free?0:S.cfg.ship;
-  return{sub,ship,total:sub+ship,n:S.cart.reduce((a,l)=>a+l.qty,0)};
+  /* 제주·도서산간은 무료배송이어도 따로 붙습니다. 택배사가 실제로 더 받는 돈이라서요. */
+  const far=$('#fRemote'),
+        remote=(sub>0&&S.cfg.remote>0&&far&&far.checked)?S.cfg.remote:0;
+  return{sub,ship,remote,total:sub+ship+remote,n:S.cart.reduce((a,l)=>a+l.qty,0)};
 }
 function renderCart(){
   S.cart=S.cart.filter(l=>prod(l.pid)&&prod(l.pid).sizes[l.size]>0);
@@ -675,11 +680,18 @@ function renderCart(){
   $('#mbar').hidden=!T.n;document.body.classList.toggle('has-bar',T.n>0&&document.body.classList.contains('on-shop'));
   $('#mbN').textContent=`${T.n}개 담음 · ${won(T.total)}`;
   $('#mbHint').textContent=T.n?(S.cfg.free-T.sub>0?`${won(S.cfg.free-T.sub)} 더 담으면 무료배송`:'무료배송 적용'):'';
+  const farWrap=$('#fRemoteWrap'),farBox=$('#fRemote');
+  if(farWrap){
+    const on=S.cfg.remote>0;
+    farWrap.hidden=!on;                       /* 금액이 0이면 묻지 않습니다 */
+    if(!on&&farBox)farBox.checked=false;
+    $('#fRemoteTxt').textContent='제주·도서산간 지역이에요 (+'+won(S.cfg.remote)+')';
+  }
   $('#shipRule').textContent=`${won(S.cfg.ship)}, ${won(S.cfg.free)} 이상 사면 무료예요`;
   $('#lines').innerHTML=S.cart.length?S.cart.map((l,i)=>{const p=prod(l.pid),m=p.sizes[l.size];return `<div class="line"><div class="mini" style="--c:${esc(p.color)}">${photo(p)?`<img src="${esc(photo(p))}" alt="">`:garment(p.kind,p.color)}</div><div><b>#${esc(p.no)} ${esc(p.name)}</b><span>${esc(l.size)} · ${won(p.price)}</span><br><div class="qty"><button type="button" data-dec="${i}" aria-label="한 개 빼기">−</button><output>${l.qty}</output><button type="button" data-inc="${i}" aria-label="한 개 더" ${l.qty>=m?'disabled':''}>+</button></div>${l.qty>=m?'<br><small>창고에 남은 수량을 모두 담았어요</small>':''}</div><div class="lt">${won(p.price*l.qty)}<button type="button" class="x" data-del="${i}">삭제</button></div></div>`}).join(''):'<div class="empty">아직 담은 옷이 없어요.<br>방송 번호로 찾아서 담아 보세요.</div>';
   const remain=S.cfg.free-T.sub,pct=Math.min(100,T.sub/S.cfg.free*100);
   $('#sum').innerHTML=`${T.sub?`<div class="meter"><i style="width:${pct}%"></i></div><p class="hint">${remain>0?won(remain)+' 더 담으면 배송비 무료':'무료배송이 적용됐어요'}</p>`:''}
-  <div class="row"><span>상품 ${T.n}개</span><span>${won(T.sub)}</span></div><div class="row"><span>배송비</span><span>${T.ship?won(T.ship):'0원'}</span></div><div class="row tot"><strong>합계</strong><strong>${won(T.total)}</strong></div>
+  <div class="row"><span>상품 ${T.n}개</span><span>${won(T.sub)}</span></div><div class="row"><span>배송비</span><span>${T.ship?won(T.ship):'0원'}</span></div>${T.remote?`<div class="row"><span>제주·도서산간 추가</span><span>${won(T.remote)}</span></div>`:''}<div class="row tot"><strong>합계</strong><strong>${won(T.total)}</strong></div>
   ${$('#pCart').classList.contains('on')?`<button class="cta" type="button" id="toCheck" ${T.n?'':'disabled'} style="margin-top:10px">주문서 작성</button>`:''}`;
   $('#recap').innerHTML=S.cart.map(l=>{const p=prod(l.pid);return `#${esc(p.no)} ${esc(p.name)} (${esc(l.size)}) × ${l.qty}`}).join('<br>');
   save();
@@ -717,7 +729,8 @@ async function placeOrder(e){
     p_name:v('fName'),p_phone:phone,
     p_addr:(v('fAddr1')+' '+v('fAddr2')).trim(),
     p_payer:v('fPayer')||v('fName'),p_memo:v('fMemo'),
-    p_lines:S.cart.map(l=>({pid:l.pid,size:l.size,qty:l.qty}))
+    p_lines:S.cart.map(l=>({pid:l.pid,size:l.size,qty:l.qty})),
+    p_remote:!!($('#fRemote')&&$('#fRemote').checked)
   });
   btn.disabled=false;btn.textContent='주문하기';
 
@@ -750,7 +763,7 @@ function renderTrack(o){
   ${o.status==='취소'?'':`<div class="steps">${STEPS.map((s,i)=>`<div class="${i<=idx?'done':''}">${s}</div>`).join('')}</div>`}
   ${o.status==='입금대기'?`<p><b>${won(o.total)}</b>을 ${when(o.due)}까지 ${esc(S.cfg.bank)}로 입금해 주세요. 입금자명: ${esc(o.payer)}</p>`:''}
   ${o.track?`<p>운송장 번호: <b>${esc(o.track)}</b></p>`:''}
-  <p class="note">${o.lines.map(l=>`#${esc(l.no)} ${esc(l.name)} (${esc(l.size)}) × ${l.qty}`).join('<br>')}<br>합계 ${won(o.total)} (배송비 ${won(o.ship)})</p>`;
+  <p class="note">${o.lines.map(l=>`#${esc(l.no)} ${esc(l.name)} (${esc(l.size)}) × ${l.qty}`).join('<br>')}<br>합계 ${won(o.total)} (배송비 ${won(o.ship)}${o.remote?' + 제주·도서산간 '+won(o.remote):''})</p>`;
 }
 
 /* 취소는 데이터베이스가 처리합니다. 재고 복구와 상태 변경이 한 덩어리라
@@ -792,7 +805,7 @@ function renderAdmin(){
     const el=document.querySelector(`.delp[data-delp="${CSS.escape(armedProduct)}"]`);
     if(el){el.classList.add('armed');el.textContent='정말 지울까요?'}else armedProduct=null;
   }
-  $('#cShip').value=S.cfg.ship;$('#cFree').value=S.cfg.free;$('#cHours').value=S.cfg.hours;$('#cBank').value=S.cfg.bank;
+  $('#cShip').value=S.cfg.ship;$('#cFree').value=S.cfg.free;$('#cHours').value=S.cfg.hours;$('#cRemote').value=S.cfg.remote;$('#cBank').value=S.cfg.bank;
 }
 function copy(text,box){
   const fb=()=>{$(box).innerHTML=`<textarea class="copybox" readonly>${esc(text)}</textarea>`;$(box+' textarea').select();toast('아래 칸을 길게 눌러 복사해 주세요')};
@@ -925,7 +938,7 @@ document.addEventListener('change',async e=>{
   }
   else if(d.price){const p=prod(d.price);p.price=Math.max(0,parseInt(t.value)||0);await setProduct(p.id,{price:p.price});renderShop();renderCart()}
   else if(d.on){const p=prod(d.on);p.on=t.checked;await setProduct(p.id,{on_sale:p.on});renderShop()}
-  else if(['cShip','cFree','cHours'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);await pushCfg();renderCart()}
+  else if(['cShip','cFree','cHours','cRemote'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours',cRemote:'remote'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);await pushCfg();renderCart()}
   else if(t.id==='cBank'){S.cfg.bank=t.value.trim();await pushCfg()}
 });
 const inv=$('#inv');
@@ -1005,6 +1018,7 @@ $('#addForm').addEventListener('submit',async e=>{
   if(files.length)addPhotos(id,files);
 });
 $('#nSz').innerHTML=SIZES.map(k=>`<div class="szi"><label><input type="checkbox" id="nsz-${k}" data-nsz="${k}">${k}</label><input type="number" min="0" value="0" id="nq-${k}" aria-label="${k} 수량"></div>`).join('');
+$('#fRemote').addEventListener('change',()=>renderCart());
 $('#nSz').addEventListener('input',e=>{const t=e.target;if(t.type!=='number')return;const b=t.parentElement.querySelector('input[type=checkbox]');if((parseInt(t.value)||0)>0&&!b.checked){b.checked=true;t.parentElement.classList.add('on')}});
 $('#nKind').innerHTML=Object.entries(KINDS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
 function renderAll(){renderKinds();renderShop();renderCart();renderAdmin()}

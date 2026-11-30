@@ -31,6 +31,7 @@ create table if not exists public.config (
   ship  int  not null default 4000,
   free  int  not null default 100000,
   hours int  not null default 24,
+  remote int  not null default 7000,   -- 제주·도서산간 추가 배송비
   bank  text not null default ''
 );
 
@@ -45,6 +46,7 @@ create table if not exists public.orders (
   memo        text not null default '',
   sub         int  not null,
   ship        int  not null,
+  remote      int  not null default 0,
   total       int  not null,
   status      text not null default '입금대기'
                 check (status in ('입금대기','입금확인','배송준비','발송완료','취소')),
@@ -128,7 +130,8 @@ create or replace function public.place_order(
   p_addr  text,
   p_payer text,
   p_memo  text,
-  p_lines jsonb   -- [{"pid":"p1","size":"M","qty":2}, ...]
+  p_lines jsonb,  -- [{"pid":"p1","size":"M","qty":2}, ...]
+  p_remote boolean default false   -- 제주·도서산간이면 true
 ) returns text
 language plpgsql
 security definer
@@ -143,6 +146,7 @@ declare
   v_prod   public.products%rowtype;
   v_sub    int := 0;
   v_ship   int;
+  v_remote int := 0;
   v_id     text;
   v_seq    int;
   v_day    text;
@@ -210,6 +214,11 @@ begin
 
   v_ship := case when v_sub >= v_cfg.free then 0 else v_cfg.ship end;
 
+  -- 제주·도서산간 추가비. 무료배송이 적용돼도 이 비용은 따로 듭니다.
+  if coalesce(p_remote, false) then
+    v_remote := greatest(0, coalesce(v_cfg.remote, 0));
+  end if;
+
   -- 주문번호: OJ + YYMMDD + -NNN (한국 시간 기준)
   v_day := to_char(now() at time zone 'Asia/Seoul', 'YYMMDD');
   select coalesce(max(nullif(regexp_replace(id, '^OJ[0-9]{6}-', ''), '')::int), 0) + 1
@@ -218,8 +227,9 @@ begin
    where id like 'OJ' || v_day || '-%';
   v_id := 'OJ' || v_day || '-' || lpad(v_seq::text, 3, '0');
 
-  insert into public.orders (id, name, phone, addr, payer, memo, sub, ship, total, due)
-  values (v_id, p_name, p_phone, p_addr, p_payer, p_memo, v_sub, v_ship, v_sub + v_ship,
+  insert into public.orders (id, name, phone, addr, payer, memo, sub, ship, remote, total, due)
+  values (v_id, p_name, p_phone, p_addr, p_payer, p_memo, v_sub, v_ship, v_remote,
+          v_sub + v_ship + v_remote,
           now() + make_interval(hours => v_cfg.hours));
 
   -- 주문 줄은 DB의 가격·상품명을 그대로 박아 둡니다 (나중에 값이 바뀌어도 영수증은 그대로)
@@ -266,6 +276,7 @@ begin
     'addr', v_o.addr,
     'sub', v_o.sub,
     'ship', v_o.ship,
+    'remote', v_o.remote,
     'total', v_o.total,
     'status', v_o.status,
     'track', v_o.track,
@@ -283,9 +294,9 @@ $fn$;
 -- ───────────────────────── 함수 실행 권한 ─────────────────────────
 -- 손님은 이 두 함수만 호출할 수 있습니다.
 
-revoke all on function public.place_order(text,text,text,text,text,jsonb) from public;
+revoke all on function public.place_order(text,text,text,text,text,jsonb,boolean) from public;
 revoke all on function public.track_order(text,text)                      from public;
-grant execute on function public.place_order(text,text,text,text,text,jsonb) to anon, authenticated;
+grant execute on function public.place_order(text,text,text,text,text,jsonb,boolean) to anon, authenticated;
 grant execute on function public.track_order(text,text)                      to anon, authenticated;
 
 -- ───────────────────────── 실시간 반영 ─────────────────────────
