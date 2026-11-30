@@ -165,6 +165,8 @@ footer details summary{cursor:pointer;color:var(--ink);font-weight:700;min-heigh
 .ph .pick img{width:100%;height:100%;object-fit:cover;display:block}
 .ph .rm{position:absolute;top:0;right:0;width:26px;height:26px;border:0;border-radius:0 0 0 8px;background:rgb(0 0 0/.62);color:#fff;font-size:13px;padding:0}
 .ph figure.main::after{content:"대표";position:absolute;left:0;bottom:0;background:var(--red);color:#fff;font-size:11px;padding:0 5px;border-radius:0 6px 0 0}
+.delp{border:1px solid var(--mut);background:#fff;color:var(--mut);border-radius:8px;padding:5px 10px;font-size:13px;font-weight:700;margin-left:4px;white-space:nowrap}
+.delp.armed{border-color:var(--red);background:var(--red);color:#fff}
 .up{position:relative;display:grid;place-items:center;width:58px;height:58px;border:2px dashed var(--mut);border-radius:10px;cursor:pointer;font-size:13px;font-weight:700;text-align:center;line-height:1.2;color:var(--mut)}
 .up input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .up:focus-within{outline:3px solid var(--red);outline-offset:2px}
@@ -439,23 +441,28 @@ try{const c=JSON.parse(localStorage.getItem(KEY));if(c&&Array.isArray(c.cart))S.
 /* save()는 장바구니만 저장합니다. 예전에는 여기서 상품도 DB로 밀어 올렸는데,
    save()가 화면을 그릴 때마다 불리기 때문에 관리자로 로그인해 있으면
    그리기 → 쓰기 → 실시간 이벤트 → 다시 그리기 → 또 쓰기로 끝없이 돌았습니다.
-   상품 변경은 그 값을 실제로 바꾼 곳에서 pushAdmin()을 직접 부릅니다. */
+   상품 변경은 그 값을 실제로 바꾼 곳에서 setProduct() 로 그 한 줄만 씁니다. */
 const save=()=>{
   if(canStore){try{localStorage.setItem(KEY,JSON.stringify({cart:S.cart}))}catch(e){}}
   return true;
 };
-async function pushAdmin(){
-  if(!admin||!S.products.length)return;
-  /* imgs 는 일부러 뺍니다. 여기서 같이 올리면, 화면에 남아 있던 옛 목록이
-     방금 올린 사진 기록을 덮어쓸 수 있습니다. 사진은 setImgs() 로만 씁니다. */
-  const rows=S.products.map(p=>({id:p.id,no:p.no,name:p.name,price:p.price,kind:p.kind,
-    color:p.color,cname:p.cname,on_sale:!!p.on}));
-  const a=await db.from('products').upsert(rows);
-  const b=await db.from('config').update({ship:S.cfg.ship,free:S.cfg.free,hours:S.cfg.hours,bank:S.cfg.bank}).eq('id',true);
-  if(a.error||b.error)toast('저장하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
+/* 상품은 "바뀐 한 줄"만 씁니다. 예전에는 여기서 8개를 통째로 덮어썼는데,
+   그러면 다른 탭에 남아 있던 옛 목록이 방금 지운 상품을 되살려 놓습니다.
+   재고(setStock)·사진(setImgs) 과 같은 원칙입니다. */
+async function setProduct(pid,patch){
+  if(!admin)return false;
+  const {error}=await db.from('products').update(patch).eq('id',pid);
+  if(error)toast('저장하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
+  return !error;
+}
+async function pushCfg(){
+  if(!admin)return false;
+  const {error}=await db.from('config').update({ship:S.cfg.ship,free:S.cfg.free,hours:S.cfg.hours,bank:S.cfg.bank}).eq('id',true);
+  if(error)toast('저장하지 못했어요. 로그인이 풀렸는지 확인해 주세요');
+  return !error;
 }
 /* 사진 목록은 바뀐 상품 하나만 바로 씁니다. 재고와 같은 이유로,
-   전체를 통째로 올리는 pushAdmin 에 맡기지 않습니다. */
+   여러 줄을 한꺼번에 올리지 않습니다. */
 async function setImgs(pid,imgs){
   const {error}=await db.from('products').update({imgs}).eq('id',pid);
   if(error)toast('사진 정보를 저장하지 못했어요: '+error.message);
@@ -465,6 +472,19 @@ async function setStock(pid,size,n){
   const {error}=await db.from('variants').upsert({product_id:pid,size,stock:Math.max(0,n|0)});
   if(error)toast('재고를 저장하지 못했어요');
   return !error;
+}
+/* 상품을 통째로 지웁니다. 사이즈별 재고는 DB가 함께 지우고,
+   지난 주문의 영수증은 상품과 따로 저장돼 있어 그대로 남습니다. */
+async function delProduct(pid){
+  const p=prod(pid);
+  if(!p)return false;
+  const paths=(p.imgs||[]).map(photoPath).filter(Boolean);
+  const {error}=await db.from('products').delete().eq('id',pid);
+  if(error){toast('상품을 지우지 못했어요: '+error.message);return false}
+  if(paths.length)await db.storage.from(PHOTOS).remove(paths);
+  S.cart=S.cart.filter(l=>l.pid!==pid);
+  delete view[pid];delete sel[pid];
+  return true;
 }
 async function dropSize(pid,size){
   const {error}=await db.from('variants').delete().eq('product_id',pid).eq('size',size);
@@ -600,7 +620,7 @@ async function addPhotos(pid,files){
 let q='',kind='all',hideSold=false,admin=false,filt='all';
 /* 사진 삭제 확인 상태. 버튼의 data-속성에 두면 실시간 갱신으로 화면이
    다시 그려질 때 풀려버려서, 화면 밖에 따로 보관합니다. */
-let armedPhoto=null;
+let armedPhoto=null,armedProduct=null;
 const sel={};
 const prod=id=>S.products.find(p=>p.id===id);
 const total=p=>Object.values(p.sizes).reduce((a,b)=>a+(+b||0),0);
@@ -754,11 +774,15 @@ function renderAdmin(){
   <td><div class="ph">${(p.imgs||[]).map((s,i)=>`<figure class="${i?'':'main'}"><button type="button" class="pick" data-main="${esc(p.id)}" data-i="${i}" aria-label="${i?'대표 사진으로 지정':'대표 사진'}"><img src="${esc(s)}" alt=""></button><button type="button" class="rm" data-rmimg="${esc(p.id)}" data-i="${i}" aria-label="사진 삭제">✕</button></figure>`).join('')}${(p.imgs||[]).length<MAXIMG?`<label class="up">+ 사진<input type="file" accept="image/*" multiple data-upl="${esc(p.id)}" aria-label="#${esc(p.no)} 사진 올리기"></label>`:''}</div></td>
   <td><input type="number" min="0" step="100" data-price="${esc(p.id)}" value="${p.price}" aria-label="가격" style="width:110px"></td>
   <td><div class="szg">${[...SIZES,...Object.keys(p.sizes).filter(k=>!SIZES.includes(k))].map(k=>{const on=k in p.sizes;return `<div class="szi${on?' on':''}"><label><input type="checkbox" data-szon="${esc(p.id)}" data-s="${esc(k)}" ${on?'checked':''}>${esc(k)}</label>${on?`<input type="number" min="0" data-stock="${esc(p.id)}" data-s="${esc(k)}" value="${p.sizes[k]}" aria-label="${esc(k)} 재고" class="${p.sizes[k]<=0?'st-wait':''}">`:''}</div>`}).join('')}</div></td>
-  <td><label class="chk"><input type="checkbox" data-on="${esc(p.id)}" ${p.on?'checked':''}> 노출</label></td></tr>`).join('');
+  <td><label class="chk"><input type="checkbox" data-on="${esc(p.id)}" ${p.on?'checked':''}> 노출</label><button type="button" class="delp" data-delp="${esc(p.id)}">삭제</button></td></tr>`).join('');
   if(armedPhoto){
     const [ap,ai]=armedPhoto.split(':');
     const el=document.querySelector(`.rm[data-rmimg="${CSS.escape(ap)}"][data-i="${CSS.escape(ai)}"]`);
     if(el)el.textContent='?';else armedPhoto=null;
+  }
+  if(armedProduct){
+    const el=document.querySelector(`.delp[data-delp="${CSS.escape(armedProduct)}"]`);
+    if(el){el.classList.add('armed');el.textContent='정말 지울까요?'}else armedProduct=null;
   }
   $('#cShip').value=S.cfg.ship;$('#cFree').value=S.cfg.free;$('#cHours').value=S.cfg.hours;$('#cBank').value=S.cfg.bank;
 }
@@ -801,6 +825,23 @@ document.addEventListener('click',async e=>{
     }
     return;
   }
+  if(d.delp){
+    if(armedProduct===d.delp){
+      armedProduct=null;
+      const p=prod(d.delp),label=p?'#'+p.no+' '+p.name:'상품';
+      if(await delProduct(d.delp)){
+        await loadShop();
+        renderAll();
+        toast(label+' 을(를) 지웠어요');
+      }
+    }else{
+      armedProduct=d.delp;
+      document.querySelectorAll('.delp').forEach(x=>{x.classList.remove('armed');x.textContent='삭제'});
+      b.classList.add('armed');b.textContent='정말 지울까요?';
+      toast('한 번 더 누르면 상품이 사라져요');
+    }
+    return;
+  }
   if(d.kind){kind=d.kind;renderKinds();renderShop()}
   else if(d.p&&d.s){sel[d.p]=d.s;renderShop()}
   else if(d.add){
@@ -838,7 +879,7 @@ document.addEventListener('change',async e=>{
     else clear();
     return;
   }
-  if(d.name){const p=prod(d.name),v=t.value.trim();if(!v){t.value=p.name;return toast('상품명은 비워 둘 수 없어요')}p.name=v;await pushAdmin();renderShop();renderCart();toast(`#${p.no} 상품명을 바꿨어요`);return}
+  if(d.name){const p=prod(d.name),v=t.value.trim();if(!v){t.value=p.name;return toast('상품명은 비워 둘 수 없어요')}p.name=v;await setProduct(p.id,{name:v});renderShop();renderCart();toast(`#${p.no} 상품명을 바꿨어요`);return}
   if(d.szon){
     const p=prod(d.szon),k=d.s;
     if(t.checked){
@@ -874,10 +915,10 @@ document.addEventListener('change',async e=>{
     if(!await setStock(d.stock,d.s,n))return;
     prod(d.stock).sizes[d.s]=n;renderAdmin();renderShop();renderCart();
   }
-  else if(d.price){prod(d.price).price=Math.max(0,parseInt(t.value)||0);await pushAdmin();renderShop();renderCart()}
-  else if(d.on){prod(d.on).on=t.checked;await pushAdmin();renderShop()}
-  else if(['cShip','cFree','cHours'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);await pushAdmin();renderCart()}
-  else if(t.id==='cBank'){S.cfg.bank=t.value.trim();await pushAdmin()}
+  else if(d.price){const p=prod(d.price);p.price=Math.max(0,parseInt(t.value)||0);await setProduct(p.id,{price:p.price});renderShop();renderCart()}
+  else if(d.on){const p=prod(d.on);p.on=t.checked;await setProduct(p.id,{on_sale:p.on});renderShop()}
+  else if(['cShip','cFree','cHours'].includes(t.id)){S.cfg[{cShip:'ship',cFree:'free',cHours:'hours'}[t.id]]=Math.max(t.id==='cHours'?1:0,parseInt(t.value)||0);await pushCfg();renderCart()}
+  else if(t.id==='cBank'){S.cfg.bank=t.value.trim();await pushCfg()}
 });
 const inv=$('#inv');
 const rowOf=e=>e.target.closest&&e.target.closest('tr[data-row]');
