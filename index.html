@@ -725,13 +725,16 @@ async function placeOrder(e){
   btn.disabled=true;btn.textContent='주문 접수 중…';
   /* 재고 차감과 주문 기록은 데이터베이스가 한 덩어리로 처리합니다.
      마지막 한 장을 두 사람이 동시에 담아도 여기서 한 명만 통과합니다. */
-  const {data:oid,error}=await db.rpc('place_order',{
+  /* p_remote 는 손님이 실제로 골랐을 때만 보냅니다. 도서산간 기능이 아직
+     DB에 적용되지 않은 동안에도 주문이 그대로 되도록 하기 위해서입니다. */
+  const args={
     p_name:v('fName'),p_phone:phone,
     p_addr:(v('fAddr1')+' '+v('fAddr2')).trim(),
     p_payer:v('fPayer')||v('fName'),p_memo:v('fMemo'),
-    p_lines:S.cart.map(l=>({pid:l.pid,size:l.size,qty:l.qty})),
-    p_remote:!!($('#fRemote')&&$('#fRemote').checked)
-  });
+    p_lines:S.cart.map(l=>({pid:l.pid,size:l.size,qty:l.qty}))
+  };
+  if($('#fRemote')&&$('#fRemote').checked)args.p_remote=true;
+  const {data:oid,error}=await db.rpc('place_order',args);
   btn.disabled=false;btn.textContent='주문하기';
 
   if(error||!oid){
