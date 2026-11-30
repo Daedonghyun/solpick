@@ -333,6 +333,7 @@ td input[data-price]{width:100%!important}
         <select id="fStatus" class="ghost" aria-label="상태로 거르기"></select>
         <button class="ghost" id="expire" type="button">입금기한 지난 주문 취소</button>
         <button class="ghost" id="copyShip" type="button">배송준비 목록 복사</button>
+        <button class="ghost" id="csvOrders" type="button">주문 내려받기 (CSV)</button>
       </div>
       <div id="copyFallback"></div>
       <div class="scroll"><table class="stack"><thead><tr><th>주문</th><th>주문자</th><th>상품</th><th>금액</th><th>상태</th><th>운송장</th></tr></thead><tbody id="orders"></tbody></table></div>
@@ -419,6 +420,35 @@ const ALL=[...STEPS,'취소'];
 const H=3600e3;
 const $=s=>document.querySelector(s);
 const won=n=>Number(n||0).toLocaleString('ko-KR')+'원';
+/* 주문 내려받기.
+   무료 플랜에는 데이터베이스 백업이 없습니다. 주문에는 손님 이름·연락처·주소가
+   들어 있고 그 사본이 여기 말고는 없으므로, 사장님이 직접 받아 두실 수 있게 합니다.
+   엑셀이 한글을 깨뜨리지 않도록 파일 앞에 BOM 을 붙입니다. */
+const csvCell=v=>{
+  const t=String(v??'');
+  const q=t.includes('"')||t.includes(',')||t.includes('\n')||t.includes('\r');
+  return q?'"'+t.split('"').join('""')+'"':t;
+};
+function csvOrders(rows){
+  const head=['주문번호','주문일시','상태','받는분','연락처','주소','입금자명','배송메모','상품','상품금액','배송비','제주·도서산간','합계','운송장'];
+  const body=rows.map(o=>[
+    o.id,
+    new Date(o.ts).toLocaleString('ko-KR'),
+    o.status, o.name, o.phone, o.addr, o.payer, o.memo,
+    o.lines.map(l=>`#${l.no} ${l.name} ${l.size}x${l.qty}`).join(' / '),
+    o.sub, o.ship, o.remote||0, o.total, o.track
+  ].map(csvCell).join(','));
+  const CRLF=String.fromCharCode(13)+String.fromCharCode(10);
+  const BOM=String.fromCharCode(0xFEFF);   // 엑셀이 한글을 제대로 읽게 하는 표식
+  return BOM+[head.join(','),...body].join(CRLF);
+}
+function download(name,text){
+  const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ymd=t=>{const d=new Date(t);return String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')};
 const when=t=>new Date(t).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -888,6 +918,12 @@ document.addEventListener('click',async e=>{
   else if(b.id==='expire'){const {data:n,error}=await db.rpc('expire_orders');if(error)return toast(error.message||'처리하지 못했어요');await loadOrders();await loadShop();renderAll();toast(n?`${n}건 취소하고 재고를 돌려놨어요`:'기한 지난 미입금 주문이 없어요')}
   else if(d.cpaddr){const o=S.orders.find(x=>x.id===d.cpaddr);copy(`${o.name} ${o.phone}\n${o.addr}${o.memo?'\n메모: '+o.memo:''}`,'#copyFallback')}
   else if(b.id==='copyShip'){const r=S.orders.filter(o=>o.status==='배송준비');if(!r.length)return toast('배송준비 상태 주문이 없어요');copy(['주문번호\t받는분\t연락처\t주소\t상품\t메모',...r.map(o=>[o.id,o.name,o.phone,o.addr,o.lines.map(l=>`#${l.no} ${l.name} ${l.size}x${l.qty}`).join(', '),o.memo].join('\t'))].join('\n'),'#copyFallback')}
+  else if(b.id==='csvOrders'){
+    if(!S.orders.length)return toast('내려받을 주문이 없어요');
+    const d=new Date(),p=n=>String(n).padStart(2,'0');
+    download(`옷짝꿍-주문-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}.csv`, csvOrders(S.orders));
+    toast(`주문 ${S.orders.length}건을 내려받았어요`);
+  }
   else if(b.id==='logout'){await db.auth.signOut();admin=false;S.orders=[];renderAdmin();toast('로그아웃했어요')}
 });
 $('#scrim').addEventListener('click',()=>openCart(false));
