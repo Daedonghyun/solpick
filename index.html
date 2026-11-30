@@ -633,6 +633,14 @@ function renderKinds(){
   const ks=[['all','전체'],...Object.entries(KINDS)];
   $('#kinds').innerHTML=ks.map(([k,v])=>`<button class="chip" type="button" data-kind="${k}" aria-pressed="${kind===k}">${v}</button>`).join('')+`<label class="chk"><input type="checkbox" id="hide" ${hideSold?'checked':''}> 품절 숨기기</label>`;
 }
+/* 빈 화면 문구. 창고가 통째로 비었을 때 검색 실패 문구가 뜨면 손님이 헷갈립니다. */
+function emptyMsg(t){
+  if(!S.products.length)
+    return '<div class="empty">아직 올라온 상품이 없어요.<br>방송에서 소개되는 대로 하나씩 올라옵니다.</div>';
+  if(t)
+    return `<div class="empty">‘${esc(t)}’에 맞는 상품이 없어요. 방송 번호를 다시 확인해 주세요.</div>`;
+  return '<div class="empty">여기에 보여드릴 상품이 아직 없어요.<br>위에서 다른 분류를 눌러 보세요.</div>';
+}
 function renderShop(){
   const t=q.trim().replace(/^#/,'');
   const list=S.products.filter(p=>p.on&&(kind==='all'||p.kind===kind)&&(!hideSold||total(p)>0)&&(!t||String(p.no)===t||p.name.includes(t))).sort((a,b)=>a.no-b.no);
@@ -647,7 +655,7 @@ function renderShop(){
     return `<article class="card${tot?'':' out'}"><div class="pic" style="--c:${esc(p.color)}">${pic}<span class="no">#${esc(p.no)}</span>${tot===0?'<span class="low">품절</span>':tot<=3?`<span class="low">${tot}개 남음</span>`:''}</div>
     <div class="body"><h3>${esc(p.name)}</h3><p class="meta">${esc(p.cname)} · ${KINDS[p.kind]||''}</p><p class="price">${won(p.price)}</p>
     <div class="sizes">${sz.map(([k,v])=>`<button type="button" class="sz${sel[p.id]===k?' sel':''}" data-p="${esc(p.id)}" data-s="${esc(k)}" ${v>0?'':'disabled'}>${esc(k)}<small>${v>0?'재고 '+v:'품절'}</small></button>`).join('')}</div>
-    <button type="button" class="add" data-add="${esc(p.id)}" ${tot?'':'disabled'}>${tot?'장바구니 담기':'품절'}</button></div></article>`}).join(''):`<div class="empty">‘${esc(t)}’에 맞는 상품이 없어요. 방송 번호를 다시 확인해 주세요.</div>`;
+    <button type="button" class="add" data-add="${esc(p.id)}" ${tot?'':'disabled'}>${tot?'장바구니 담기':'품절'}</button></div></article>`}).join(''):emptyMsg(t);
   /* 재고가 바뀌어 화면을 다시 그려도, 손님이 보고 있던 사진 장을 그대로 둡니다. */
   $('#grid').querySelectorAll('[data-slides]').forEach(s=>{
     const i=view[s.dataset.slides]||0;
@@ -774,7 +782,7 @@ function renderAdmin(){
   <td><div class="ph">${(p.imgs||[]).map((s,i)=>`<figure class="${i?'':'main'}"><button type="button" class="pick" data-main="${esc(p.id)}" data-i="${i}" aria-label="${i?'대표 사진으로 지정':'대표 사진'}"><img src="${esc(s)}" alt=""></button><button type="button" class="rm" data-rmimg="${esc(p.id)}" data-i="${i}" aria-label="사진 삭제">✕</button></figure>`).join('')}${(p.imgs||[]).length<MAXIMG?`<label class="up">+ 사진<input type="file" accept="image/*" multiple data-upl="${esc(p.id)}" aria-label="#${esc(p.no)} 사진 올리기"></label>`:''}</div></td>
   <td><input type="number" min="0" step="100" data-price="${esc(p.id)}" value="${p.price}" aria-label="가격" style="width:110px"></td>
   <td><div class="szg">${[...SIZES,...Object.keys(p.sizes).filter(k=>!SIZES.includes(k))].map(k=>{const on=k in p.sizes;return `<div class="szi${on?' on':''}"><label><input type="checkbox" data-szon="${esc(p.id)}" data-s="${esc(k)}" ${on?'checked':''}>${esc(k)}</label>${on?`<input type="number" min="0" data-stock="${esc(p.id)}" data-s="${esc(k)}" value="${p.sizes[k]}" aria-label="${esc(k)} 재고" class="${p.sizes[k]<=0?'st-wait':''}">`:''}</div>`}).join('')}</div></td>
-  <td><label class="chk"><input type="checkbox" data-on="${esc(p.id)}" ${p.on?'checked':''}> 노출</label><button type="button" class="delp" data-delp="${esc(p.id)}">삭제</button></td></tr>`).join('');
+  <td><label class="chk"><input type="checkbox" data-on="${esc(p.id)}" ${p.on?'checked':''}> 노출</label><button type="button" class="delp" data-delp="${esc(p.id)}">삭제</button></td></tr>`).join('')||'<tr><td colspan="6" class="note" style="padding:18px">창고가 비어 있어요. 아래 ‘상품 추가’ 에서 첫 상품을 올려 보세요.</td></tr>';
   if(armedPhoto){
     const [ap,ai]=armedPhoto.split(':');
     const el=document.querySelector(`.rm[data-rmimg="${CSS.escape(ap)}"][data-i="${CSS.escape(ai)}"]`);
