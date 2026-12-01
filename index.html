@@ -109,6 +109,7 @@ main section.on{display:block}
 .pay label.dis{opacity:.5}
 .agree{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin-bottom:8px}
 .agree input{width:20px;height:20px;flex:none;margin-top:2px;accent-color:var(--red)}
+.agree small{color:var(--mut);font-size:12.5px;line-height:1.5}
 .recap{background:var(--panel);border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:15px}
 .done{text-align:center;padding-top:8px}
 .big{font-size:clamp(28px,7vw,36px);line-height:1.1;margin:6px 0}
@@ -694,6 +695,16 @@ function renderShop(){
     if(i)s.scrollLeft=s.clientWidth*i;
   });
 }
+/* 제주·도서산간 판정.
+   손님이 체크를 깜빡해도 주소에 지역 이름이 보이면 자동으로 켜 드립니다.
+   주문 함수(DB)도 같은 글자를 다시 보기 때문에, 체크를 꺼서 추가비를
+   피할 수는 없습니다. 그래서 자동으로 켜졌을 때는 칸을 잠급니다.
+   글자를 바꿀 때는 supabase/remote-auto.sql 의 정규식도 같이 바꿔야 합니다. */
+const FAR_RE=/제주|서귀포|울릉/;
+let farAuto=false;                        /* 우리가 켠 것인지 손님이 켠 것인지 */
+function farByAddr(){
+  return FAR_RE.test($('#fAddr1').value+' '+$('#fAddr2').value);
+}
 function totals(){
   const sub=S.cart.reduce((a,l)=>{const p=prod(l.pid);return a+(p?p.price*l.qty:0)},0);
   const ship=sub===0||sub>=S.cfg.free?0:S.cfg.ship;
@@ -715,7 +726,15 @@ function renderCart(){
     const on=S.cfg.remote>0;
     farWrap.hidden=!on;                       /* 금액이 0이면 묻지 않습니다 */
     if(!on&&farBox)farBox.checked=false;
-    $('#fRemoteTxt').textContent='제주·도서산간 지역이에요 (+'+won(S.cfg.remote)+')';
+    const auto=on&&farByAddr();               /* 주소에 제주·서귀포·울릉이 보이면 */
+    if(farBox){
+      if(auto)farBox.checked=true;
+      else if(farAuto)farBox.checked=false;   /* 주소가 바뀌었으면 우리가 켠 것만 되돌립니다 */
+      farBox.disabled=auto;                   /* 자동으로 붙은 것은 끌 수 없습니다 */
+    }
+    farAuto=auto;
+    $('#fRemoteTxt').innerHTML='제주·도서산간 지역이에요 (+'+won(S.cfg.remote)+')'
+      +(auto?'<br><small>주소를 보고 자동으로 붙었어요</small>':'');
   }
   $('#shipRule').textContent=`${won(S.cfg.ship)}, ${won(S.cfg.free)} 이상 사면 무료예요`;
   $('#lines').innerHTML=S.cart.length?S.cart.map((l,i)=>{const p=prod(l.pid),m=p.sizes[l.size];return `<div class="line"><div class="mini" style="--c:${esc(p.color)}">${photo(p)?`<img src="${esc(photo(p))}" alt="">`:garment(p.kind,p.color)}</div><div><b>#${esc(p.no)} ${esc(p.name)}</b><span>${esc(l.size)} · ${won(p.price)}</span><br><div class="qty"><button type="button" data-dec="${i}" aria-label="한 개 빼기">−</button><output>${l.qty}</output><button type="button" data-inc="${i}" aria-label="한 개 더" ${l.qty>=m?'disabled':''}>+</button></div>${l.qty>=m?'<br><small>창고에 남은 수량을 모두 담았어요</small>':''}</div><div class="lt">${won(p.price*l.qty)}<button type="button" class="x" data-del="${i}">삭제</button></div></div>`}).join(''):'<div class="empty">아직 담은 옷이 없어요.<br>방송 번호로 찾아서 담아 보세요.</div>';
@@ -1058,6 +1077,8 @@ $('#addForm').addEventListener('submit',async e=>{
 });
 $('#nSz').innerHTML=SIZES.map(k=>`<div class="szi"><label><input type="checkbox" id="nsz-${k}" data-nsz="${k}">${k}</label><input type="number" min="0" value="0" id="nq-${k}" aria-label="${k} 수량"></div>`).join('');
 $('#fRemote').addEventListener('change',()=>renderCart());
+/* 주소를 적는 동안 바로 판정해서 합계에 반영합니다. */
+['fAddr1','fAddr2'].forEach(id=>$('#'+id).addEventListener('input',()=>renderCart()));
 $('#nSz').addEventListener('input',e=>{const t=e.target;if(t.type!=='number')return;const b=t.parentElement.querySelector('input[type=checkbox]');if((parseInt(t.value)||0)>0&&!b.checked){b.checked=true;t.parentElement.classList.add('on')}});
 $('#nKind').innerHTML=Object.entries(KINDS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
 function renderAll(){renderKinds();renderShop();renderCart();renderAdmin()}

@@ -131,7 +131,7 @@ create or replace function public.place_order(
   p_payer text,
   p_memo  text,
   p_lines jsonb,  -- [{"pid":"p1","size":"M","qty":2}, ...]
-  p_remote boolean default false   -- 제주·도서산간이면 true
+  p_remote boolean default false   -- 손님이 체크 칸을 켰으면 true
 ) returns text
 language plpgsql
 security definer
@@ -215,7 +215,9 @@ begin
   v_ship := case when v_sub >= v_cfg.free then 0 else v_cfg.ship end;
 
   -- 제주·도서산간 추가비. 무료배송이 적용돼도 이 비용은 따로 듭니다.
-  if coalesce(p_remote, false) then
+  -- 손님이 체크했거나, 주소에 지역 이름이 보이면 붙입니다.
+  -- 판정 글자를 바꾸면 index.html 의 FAR_RE 도 같이 바꿔야 합니다.
+  if coalesce(p_remote, false) or p_addr ~ '제주|서귀포|울릉' then
     v_remote := greatest(0, coalesce(v_cfg.remote, 0));
   end if;
 
